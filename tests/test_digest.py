@@ -311,7 +311,7 @@ class EditorialRulesTestCase(unittest.TestCase):
 
         self.assertEqual(titles, ["HN 95", "Lobsters 94", "HN 93", "Blog 75", "Blog 71"])
 
-    def test_day_without_primary_sources_is_shorter_not_filled_by_aggregators(self):
+    def test_slots_without_a_primary_source_go_to_the_next_aggregators(self):
         candidates = [_article(f"HN {score}", score, source="Hacker News") for score in (95, 90)]
         candidates += [
             _article(f"Lobsters {score}", score, source="Lobsters") for score in (85, 80)
@@ -321,7 +321,45 @@ class EditorialRulesTestCase(unittest.TestCase):
             "aggregators": {"sources": ["Hacker News", "Lobsters"], "limit": 3},
         }
 
-        self.assertEqual(self._build(candidates, config), ["HN 95", "HN 90", "Lobsters 85"])
+        self.assertEqual(
+            self._build(candidates, config),
+            ["HN 95", "HN 90", "Lobsters 85", "Lobsters 80"],
+        )
+
+    def test_primary_sources_come_before_extra_aggregators(self):
+        # 2026-11-28: one primary source above the cutoff and strong HN items left.
+        candidates = [
+            _article("HN 84", 84, source="Hacker News"),
+            _article("Lobsters 81", 81, source="Lobsters"),
+            _article("HN 78", 78, source="Hacker News"),
+            _article("Lobsters 78", 78, source="Lobsters"),
+            _article("HN 77", 77, source="Hacker News"),
+            _article("Latent Space 76", 76, source="Latent Space"),
+            _article("HN 76", 76, source="Hacker News"),
+        ]
+        config = {
+            "maximum_articles": 5,
+            "source_limits": {"Hacker News": 3, "Lobsters": 2},
+            "aggregators": {"sources": ["Hacker News", "Lobsters"], "limit": 3},
+        }
+
+        self.assertEqual(
+            self._build(candidates, config),
+            ["HN 84", "Lobsters 81", "HN 78", "Latent Space 76", "Lobsters 78"],
+        )
+
+    def test_extra_aggregators_still_respect_each_source_limit(self):
+        candidates = [
+            _article(f"HN {score}", score, source="Hacker News") for score in (95, 90, 85)
+        ]
+        candidates += [_article("Blog 75", 75, source="Julia Evans")]
+        config = {
+            "maximum_articles": 5,
+            "source_limits": {"Hacker News": 2},
+            "aggregators": {"sources": ["Hacker News"], "limit": 1},
+        }
+
+        self.assertEqual(self._build(candidates, config), ["HN 95", "Blog 75", "HN 90"])
 
     def test_sources_without_a_limit_are_not_capped(self):
         candidates = [_article(f"Post {score}", score) for score in (90, 85, 80, 75)]

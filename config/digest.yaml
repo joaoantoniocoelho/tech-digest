@@ -41,10 +41,11 @@ source_limits:
   Hacker News: 3
   Lobsters: 2
 
-# Combined cap for the aggregators. Each one alone stays under its
+# Combined limit for the aggregators. Each one alone stays under its
 # own limit, but together they could still fill a five-link edition;
-# this keeps the remaining slots for primary sources. On a day with
-# no primary source above the cutoff, the edition is shorter.
+# primary sources get the remaining slots first. Slots no primary
+# source fills go to the next aggregator candidates above the cutoff,
+# still within each source's own limit.
 aggregators:
   sources:
     - Hacker News

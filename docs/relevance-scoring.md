@@ -230,7 +230,7 @@ Duplicate detection (Jev) runs on each pick as before. It also drops an article 
 Fixed rules in `config/digest.yaml` run before ranking decides anything. They are deterministic and never call the model (`app/filters.py`):
 
 - `source_limits`: at most this many articles per source in one edition (Hacker News 3, Lobsters 2). Aggregators send dozens of candidates a day and would otherwise fill every slot. A capped candidate is skipped and the next one is tried; sources without an entry are not capped.
-- `aggregators`: a combined cap for the aggregators (Hacker News and Lobsters, 3 together). Each stays under its own limit, but together they could still fill a five-link edition, as on 2026-11-27 (3 + 2). The remaining slots go to primary sources; on a day with none above the cutoff, the edition is shorter.
+- `aggregators`: a combined cap for the aggregators (Hacker News and Lobsters, 3 together). Each stays under its own limit, but together they could still fill a five-link edition, as on 2026-11-27 (3 + 2). Primary sources get the remaining slots first. A slot no primary source fills goes to the next aggregator candidate above the cutoff, still within `source_limits`: on 2026-11-28 only one primary source passed 70, and a hard limit left the edition at four links while Hacker News items at 76 to 78 stayed out.
 - `title_filters.blocked_phrases`: job posts (`is hiring`).
 - `title_filters.blocked_words`: profanity, matched at the start of a word.
 - `title_filters.block_dated_titles`: titles ending in a past year, such as `(2004)`.

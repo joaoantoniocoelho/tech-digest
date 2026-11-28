@@ -156,6 +156,11 @@ def build_digest() -> dict:
     skipped_launch = 0
     source_counts: dict[str, int] = {}
     aggregator_count = 0
+    # Aggregator candidates past their combined limit wait here; they get the
+    # slots primary sources leave empty instead of the edition coming out short.
+    deferred: list[dict] = []
+    overflowing = False
+    aggregator_overflow = 0
     launch_posts = 0
     allowed = [
         candidate
@@ -169,6 +174,10 @@ def build_digest() -> dict:
     used_fallback = False
 
     while len(articles) < limit:
+        if not remaining and deferred:
+            remaining, deferred, aggregator_limit, overflowing = deferred, [], None, True
+            continue
+
         if not remaining:
             # Weak day: top up to the floor from below the cutoff, so a
             # higher cutoff never costs an edition the old one would send.
@@ -201,7 +210,7 @@ def build_digest() -> dict:
         is_aggregator = source in aggregator_sources
 
         if is_aggregator and aggregator_limit is not None and aggregator_count >= aggregator_limit:
-            skipped_source += 1
+            deferred.append(candidate)
             continue
 
         is_launch = is_launch_post(candidate["title"])
@@ -224,6 +233,7 @@ def build_digest() -> dict:
 
         articles.append(candidate)
         source_counts[source] = source_counts.get(source, 0) + 1
+        aggregator_overflow += overflowing and is_aggregator
         aggregator_count += is_aggregator
         launch_posts += is_launch
 
@@ -241,6 +251,7 @@ def build_digest() -> dict:
         skipped_blocked=skipped_blocked,
         skipped_source=skipped_source,
         skipped_launch=skipped_launch,
+        aggregator_overflow=aggregator_overflow,
         below_cutoff=sum(article["relevance_score"] < minimum_score for article in articles),
         groups=",".join(f"{group}:{count}" for group, count in sorted(group_counts.items())),
     )
