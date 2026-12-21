@@ -56,7 +56,8 @@ class TranslationTest(unittest.TestCase):
             "url": "https://example.org/article",
             "source": "Example",
             "published_at": datetime.now(timezone.utc).isoformat(),
-            "feed_excerpt": "Luxir combines full-text and vector search in one open-source engine.",
+            "feed_excerpt": "Luxir combines full-text and vector search in one open-source engine, "
+            "with facets and analytics on the same index.",
             "why_interesting": "Developer tools",
             "topics": [],
             "relevance_score": 99,
@@ -128,6 +129,62 @@ class TranslationTest(unittest.TestCase):
         with patch.dict(os.environ, {"DIGEST_TRANSLATE": "0"}):
             translation.enrich([self.a])
         self.post.assert_not_called()
+
+    def test_code_in_the_title_survives_and_new_markup_does_not(self):
+        article = {
+            **self.a,
+            "title": "Why Vec<T> is not Send",
+            "feed_excerpt": "Vec<T> is Send only when T is Send, because of the auto trait rules, "
+            "and the compiler error says which field breaks it.",
+        }
+        item = {
+            "id": 1,
+            "title_pt_br": "Por que Vec<T> não é Send",
+            "summary_pt_br": "Vec<T> só é Send quando T é Send.",
+            "summary_en": "Vec<T> is Send only when T is Send.",
+        }
+        self.post.return_value = answer([item])
+        self.assertEqual(translation.translate([article]), [item])
+        self.post.return_value = answer([{**item, "summary_pt_br": "Veja <b>Vec<T></b>."}])
+        result = translation.translate([article])
+        self.assertEqual(result[0]["title_pt_br"], item["title_pt_br"])
+        self.assertIsNone(result[0]["summary_pt_br"])
+        self.assertIsNone(result[0]["summary_en"])
+
+    def test_the_feed_footer_does_not_count_as_an_excerpt(self):
+        footer = "Short dek. The post Search with Luxir appeared first on The Example Blog."
+        result = translation.translate([{**self.a, "feed_excerpt": footer}])
+        self.assertEqual(result[0]["title_pt_br"], "Busca com Luxir")
+        self.assertIsNone(result[0]["summary_pt_br"])
+        self.assertIsNone(result[0]["summary_en"])
+
+    def test_the_feed_footer_is_not_sent_to_the_model(self):
+        body = "The post shows how Luxir ranks results. " + self.a["feed_excerpt"]
+        footer = " The post Search with Luxir appeared first on The Example Blog ."
+        translation.translate([{**self.a, "feed_excerpt": body + footer}])
+        sent = json.loads(self.post.call_args.kwargs["json"]["input"])[0]["excerpt"]
+        self.assertEqual(sent, body)
+
+    def test_typographic_hyphens_become_plain_ones(self):
+        self.post.return_value = answer(
+            [
+                {
+                    **self.item,
+                    "title_pt_br": "Busca open\u2011source",
+                    "summary_en": "Full\u2010text.",
+                }
+            ]
+        )
+        result = translation.translate([self.a])
+        self.assertEqual(result[0]["title_pt_br"], "Busca open-source")
+        self.assertEqual(result[0]["summary_en"], "Full-text.")
+
+    def test_request_waits_longer_than_the_slowest_answer_seen(self):
+        translation.translate([self.a])
+        kwargs = self.post.call_args.kwargs
+        self.assertGreaterEqual(kwargs["timeout"].read, 60)
+        self.assertIs(kwargs["json"]["stream"], False)
+        self.assertLessEqual(kwargs["json"]["temperature"], 0.3)
 
     def test_single_batch_before_fanout(self):
         from app import send_digest

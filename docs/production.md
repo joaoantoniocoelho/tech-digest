@@ -136,6 +136,9 @@ DIGEST_REVALIDATE_TOKEN=...        # same value as the site's secret
 TELEGRAM_BOT_TOKEN=...             # optional operator alerts
 TELEGRAM_CHAT_ID=...
 TUNNEL_TOKEN=...                   # Cloudflare Tunnel token, used by the tunnel container
+CF_ACCOUNT_ID=...                  # optional: Cloudflare account for translated headlines
+CF_WORKERS_AI_TOKEN=...            # optional: token with Workers AI Read and Edit only
+DIGEST_TRANSLATE=0                 # 1 turns the translation on, see below
 ```
 
 `PORT`, `TZ` and `DIGEST_DB_PATH` are fixed in `compose.prod.yaml`. After
@@ -144,6 +147,29 @@ editing `.env`, apply it with:
 ```bash
 docker compose -f compose.prod.yaml up -d
 ```
+
+### Translated headlines (optional)
+
+With `DIGEST_TRANSLATE=1`, the send job asks Cloudflare Workers AI to translate
+the selected headlines and summarize their RSS excerpts, once per edition
+([architecture.md](architecture.md#translated-headlines-and-summaries)).
+
+- **Token:** create it in the Cloudflare dashboard, Workers AI, "Use REST API",
+  "Create a Workers AI API Token". It carries only `Workers AI - Read` and
+  `Workers AI - Edit` on the one account. Do not reuse a broader token.
+- **Before turning it on:** `scripts/prod app.translation` must print two
+  translated samples. It reads no subscriber and sends no email.
+- **Turning it on or off:** set `DIGEST_TRANSLATE` in `.env` and apply it with
+  the command above. With `0`, or without the variables, the edition goes out
+  with the original headlines.
+- **What to look at:** `event=translation` in the logs of the send job, with
+  `status=ok`, `partial`, `fallback` (the error type follows) or
+  `budget_exhausted`. A fallback is not an incident: the email went out in
+  English headlines.
+- **Cost:** at most two calls per UTC day, around 0.1 thousand neurons each,
+  inside the 10,000 free neurons a day. On a Workers Paid account anything
+  above the free allocation is billed, and other Workers AI use on the same
+  account shares that allowance.
 
 ## Backups and restore
 

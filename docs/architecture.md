@@ -318,9 +318,19 @@ The digest selects recent classified articles that:
 - do not repeat a story from this edition or from the last 3 days (`dedup_lookback_days`);
 - have not already been delivered.
 
-The HTML email mirrors the sample on digest.joaoac.com: same colors, lowercase copy, light only, numbered list with each article's source, date and Why labels on one line. The first article is the edition's pick: larger title, a "today's pick" label, and its title becomes the subject line (`<title> + N links`). Scores and topic lists are hidden in the email by default (`show_score` / `show_topics` in `config/digest.yaml`).
+The HTML email mirrors the sample on digest.joaoac.com: same colors, lowercase copy, light only, numbered list with each article's source, date and Why labels on one line. The copy is in Brazilian Portuguese; topic labels are stored in English and translated when the email is rendered (`_TOPICS` in `app/email.py`, the same table as the site's `topics.ts`). The first article is the edition's pick: larger title, a "destaque do dia" label, and its title becomes the subject line (`destaque: <title> + N leituras`). Scores and topic lists are hidden in the email by default (`show_score` / `show_topics` in `config/digest.yaml`).
 
 Delivery goes through Resend (`digest.joaoac.com`). The digest is built once, then sent separately to each active subscriber with that subscriber's unsubscribe link. Articles are marked delivered when at least one send succeeds. `send_digest` does not call Telegram.
+
+### Translated headlines and summaries
+
+Implemented in `app/translation.py`, off unless `DIGEST_TRANSLATE=1`. Jev still classifies and the ranking still picks the edition; this step only rewrites what the reader sees. Right before the fan-out, `send_digest` makes one non-streaming call to Cloudflare Workers AI (`@cf/openai/gpt-oss-120b`, Responses API, low reasoning effort, temperature 0.2) with the id, the title and up to 1200 characters of the RSS excerpt of each selected article, at most five. The answer fills `title_pt_br`, `summary_pt_br` and `summary_en` in `articles`, so every subscriber, the public API, the archive and the welcome email reuse the same text.
+
+- **Summaries need an excerpt.** They exist only when the feed gave at least 60 characters beyond the title, not counting the "The post ... appeared first on ..." footer of WordPress feeds. Hacker News and Lobsters send no excerpt, so their articles get a translated title and no summary.
+- **Validation.** Unknown or repeated ids discard the whole answer. A text with a link, or with markup the source does not have (`Vec<T>` copied from the title is fine), is dropped: a bad title leaves that article in English, a bad summary leaves it without summary. Typographic hyphens become ASCII.
+- **Failure never blocks the send.** Any error, including a timeout (90 s) or missing credentials, is logged as `event=translation status=fallback` and the edition goes out with the original headlines.
+- **Budget.** `translation_usage` allows two attempts per UTC day, failures included; the third is logged as `budget_exhausted`. Measured on real editions: 5 to 25 s and 35 to 130 neurons per call, with a ceiling near 280 (3000 output tokens), against the 10,000 neurons a day that Workers AI gives for free. The cap is on requests, not on billing: on a Workers Paid account, usage above the free allocation is charged.
+- **Checking it live.** `python -m app.translation` sends two fixed samples and prints the validated result; it never opens the database nor sends email.
 
 ### Authorial notes
 

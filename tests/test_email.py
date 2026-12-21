@@ -7,10 +7,13 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import yaml
+
 runpy.run_path(str(Path(__file__).with_name("_bootstrap.py")))
 
 from app.digest import render_text_digest
 from app.email import (
+    _TOPICS,
     DEFAULT_FROM,
     digest_subject,
     render_html_digest,
@@ -226,6 +229,26 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
         self.assertNotIn("destaque do dia", html)
         self.assertNotIn("destaque do dia", text)
         self.assertNotIn("font-size:22px;line-height:28px;", html)
+
+
+class TopicNamesTestCase(unittest.TestCase):
+    def test_every_interest_label_has_a_portuguese_name(self):
+        with open("config/interests.yaml") as file:
+            config = yaml.safe_load(file)
+
+        def labels(node):
+            if isinstance(node, dict):
+                if isinstance(node.get("label"), str):
+                    yield node["label"]
+                for value in node.values():
+                    yield from labels(value)
+            elif isinstance(node, list):
+                for value in node:
+                    yield from labels(value)
+
+        found = set(labels(config))
+        self.assertTrue(found)
+        self.assertEqual(sorted(found - set(_TOPICS)), [])
 
 
 class ShareDigestTestCase(unittest.TestCase):

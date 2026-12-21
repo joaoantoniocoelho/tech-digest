@@ -599,8 +599,11 @@ Set `DIGEST_TRANSLATE=1` after verification and reload the application environme
 One non-streaming GPT-OSS 120B request covers up to five selected articles before
 delivery to subscribers. Only IDs, titles and bounded RSS excerpts are submitted.
 SQLite limits scheduled calls to two attempts per UTC day including failures.
-This is a request limit, not an account-wide billing cap. Keep Workers Free for
-a hard free-tier limit. Unset the flag to stop new requests.
+This is a request limit, not an account-wide billing cap: one request stays
+under about 280 neurons, against 10,000 free neurons a day. On Workers Free the
+allocation is a hard limit; on Workers Paid, usage above it is billed, and every
+other Workers AI call on the account shares it. Unset the flag to stop new
+requests.
 
 The optional SQLite/API fields are `title_pt_br`, `summary_pt_br` and `summary_en`.
 Missing context means no summary. Existing editions are not backfilled. Errors

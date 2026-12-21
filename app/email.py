@@ -326,6 +326,8 @@ def _render_share(links: dict[str, str]) -> str:
     )
 
     return (
+        # The box has its own background, so the gap above it is a row, not padding.
+        '<tr><td height="28" style="height:28px;font-size:0;line-height:0;">&nbsp;</td></tr>'
         f'<tr><td bgcolor="{ACCENT}" style="padding:20px;border-radius:10px;">'
         f'<p style="margin:0;{_sans(600)}font-size:15px;'
         f'line-height:22px;color:{INK};">{SHARE_TITLE}</p>'
