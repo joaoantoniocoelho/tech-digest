@@ -97,7 +97,7 @@ Feature definitions, weights, inclusion rules, exclusions, and selected score fl
 
 ### One digest, one audience
 
-Tech Digest currently produces one shared daily edition.
+Tech Digest sends one shared daily edition in Brazilian Portuguese, including welcome emails and plain-text alternatives. Source headlines and approved author notes retain their original wording. The website serves Portuguese at the root and English under `/en`.
 
 Subscribers do not receive individually personalized rankings.
 

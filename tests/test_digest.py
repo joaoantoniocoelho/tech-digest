@@ -617,7 +617,7 @@ class HtmlPreviewTestCase(unittest.TestCase):
 
             html = path.read_text(encoding="utf-8")
 
-        self.assertIn(">tech digest</p>", html)
+        self.assertIn(">tech digest</span>", html)
         self.assertIn("Formal methods with Hillel Wayne", html)
         self.assertIn("The last six months in LLMs, in five minutes", html)
         self.assertIn("What changed in SQLite this year", html)
@@ -626,7 +626,7 @@ class HtmlPreviewTestCase(unittest.TestCase):
             html,
         )
         self.assertNotIn("Read article", html)
-        self.assertIn("today&#x27;s edition", html)
+        self.assertIn("edição de hoje", html)
 
 
 if __name__ == "__main__":

@@ -60,8 +60,8 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
             "#ffffff",
             "#1d1d1f",
             "#424245",
-            "#6e6e73",
-            "#86868b",
+            "#606065",
+            "#68686e",
             "#e5e5ea",
         ):
             self.assertIn(color, html)
@@ -69,21 +69,23 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
             self.assertNotIn(old_color, html)
         self.assertIn('bgcolor="#f5f5f7"', html)
         self.assertIn('bgcolor="#ffffff"', html)
-        self.assertIn("border-radius:24px", html)
+        self.assertIn("border-radius:14px", html)
+        self.assertIn('lang="pt-BR"', html)
+        self.assertIn("https://digest.joaoac.com/digest.png", html)
         self.assertIn("Helvetica Neue", html)
         self.assertNotIn("Georgia", html)
         self.assertNotIn("fonts.googleapis.com", html)
-        self.assertIn(">tech digest</p>", html)
-        self.assertIn(">today&#x27;s edition</h1>", html)
+        self.assertIn(">tech digest</span>", html)
+        self.assertIn(">edição de hoje</h1>", html)
         self.assertIn(
-            "tuesday, september 22, 2026 · 1 article from the last 24 hours",
+            "terça-feira, 22 de setembro de 2026 · 1 artigo das últimas 24 horas",
             html,
         )
-        self.assertIn('bgcolor="#1d1d1f"', html)
-        self.assertIn(">sep 22</td>", html)
-        self.assertIn(">01</td>", html)
+        self.assertIn('bgcolor="#c4fa45"', html)
+        self.assertIn(">22 set</span>", html)
+        self.assertIn(">01</span>", html)
         self.assertIn("border-top:1px solid #e5e5ea;border-bottom:1px solid #e5e5ea;", html)
-        self.assertIn("tech digest, by joão coelho", html)
+        self.assertIn("tech digest, por joão coelho", html)
         self.assertIn("Tom &amp; Jerry &lt;script&gt;", html)
         self.assertNotIn("<script>", html)
         self.assertIn(
@@ -91,7 +93,8 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
             html,
         )
         self.assertIn(
-            "Example Feed · sep 22 · ai agents · developer tools · compiler design · score 87",
+            "Example Feed · 22 set · agentes de IA · ferramentas para devs · "
+            "Compiler design · nota 87",
             html,
         )
         self.assertIn('href="https://x.com/joaoac_"', html)
@@ -114,12 +117,12 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
         )
 
         for label in (
-            ">share this digest</p>",
-            "know someone who would like this edition? send it their way.",
-            ">link to this edition</a>",
+            ">compartilhe esta edição</p>",
+            "conhece alguém que vai gostar dessas leituras? encaminhe este e-mail.",
+            ">link da edição</a>",
             ">linkedin</a>",
-            ">website</a>",
-            ">unsubscribe</a>",
+            ">site</a>",
+            ">cancelar inscrição</a>",
         ):
             self.assertIn(label, html)
         for old_label in ("TECH DIGEST", "Curated by", "Share this digest", "Unsubscribe"):
@@ -151,20 +154,20 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
         self.assertNotIn("Compiler design", html)
         self.assertNotIn("Databases", html)
         self.assertNotIn(">Why<", html)
-        self.assertIn("2 articles from the last 24 hours", html)
-        self.assertIn("Example Feed · sep 22</p>", html)
+        self.assertIn("2 artigos das últimas 24 horas", html)
+        self.assertIn("Example Feed · 22 set</p>", html)
         self.assertIn(">Second</h2>", html)
-        self.assertIn(">02</td>", html)
+        self.assertIn(">02</span>", html)
         self.assertNotIn(">Second</a>", html)
 
     def test_subject_without_articles_uses_send_date(self):
         self.assertEqual(
             digest_subject(SENT_AT),
-            "João Coelho Tech Digest — Sep 22, 2026",
+            "João Coelho Tech Digest — 22 de setembro de 2026",
         )
         self.assertEqual(
             digest_subject(SENT_AT, [{"title": "  "}]),
-            "João Coelho Tech Digest — Sep 22, 2026",
+            "João Coelho Tech Digest — 22 de setembro de 2026",
         )
 
     def test_subject_leads_with_the_featured_story(self):
@@ -175,15 +178,15 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
 
         self.assertEqual(
             digest_subject(SENT_AT, stories(1)),
-            "Taking over US Treasury subdomains for $3",
+            "leitura de hoje: Taking over US Treasury subdomains for $3",
         )
         self.assertEqual(
             digest_subject(SENT_AT, stories(2)),
-            "Taking over US Treasury subdomains for $3 + 1 link",
+            "destaque: Taking over US Treasury subdomains for $3 + 1 leitura",
         )
         self.assertEqual(
             digest_subject(SENT_AT, stories(5)),
-            "Taking over US Treasury subdomains for $3 + 4 links",
+            "destaque: Taking over US Treasury subdomains for $3 + 4 leituras",
         )
 
     def test_subject_shortens_a_long_title_on_a_word(self):
@@ -193,14 +196,15 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
 
         self.assertEqual(
             subject,
-            "We promoted developers into architects without informing them, and… + 1 link",
+            "destaque: We promoted developers into architects without "
+            "informing them, and… + 1 leitura",
         )
-        self.assertLessEqual(len(subject.split(" + ")[0]), 70)
+        self.assertLessEqual(len(subject.removeprefix("destaque: ").split(" + ")[0]), 70)
 
     def test_subject_shortens_a_title_without_spaces(self):
         subject = digest_subject(SENT_AT, [{"title": "x" * 100}])
 
-        self.assertEqual(subject, "x" * 69 + "…")
+        self.assertEqual(subject, "leitura de hoje: " + "x" * 69 + "…")
 
     def test_first_story_is_featured_when_there_are_several(self):
         digest = _digest()
@@ -209,18 +213,18 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
         html = render_html_digest(digest=digest, sent_at=SENT_AT)
         text = render_text_digest(digest=digest, show_score=False, show_topics=False)
 
-        self.assertEqual(html.count("today's pick"), 1)
-        self.assertLess(html.index("today's pick"), html.index("Tom &amp; Jerry"))
+        self.assertEqual(html.count("destaque do dia"), 1)
+        self.assertLess(html.index("destaque do dia"), html.index("Tom &amp; Jerry"))
         self.assertEqual(html.count("font-size:22px;line-height:28px;"), 1)
-        self.assertIn("today's pick\n1. Tom & Jerry <script>", text)
-        self.assertEqual(text.count("today's pick"), 1)
+        self.assertIn("destaque do dia\n1. Tom & Jerry <script>", text)
+        self.assertEqual(text.count("destaque do dia"), 1)
 
     def test_a_single_story_has_no_pick_label(self):
         html = render_html_digest(digest=_digest(), sent_at=SENT_AT)
         text = render_text_digest(digest=_digest(), show_score=False, show_topics=False)
 
-        self.assertNotIn("today's pick", html)
-        self.assertNotIn("today's pick", text)
+        self.assertNotIn("destaque do dia", html)
+        self.assertNotIn("destaque do dia", text)
         self.assertNotIn("font-size:22px;line-height:28px;", html)
 
 
@@ -228,13 +232,13 @@ class ShareDigestTestCase(unittest.TestCase):
     def test_html_links_to_utc_edition_with_refs(self):
         html = render_html_digest(digest=_digest(), sent_at=SENT_AT)
 
-        self.assertIn("share this digest", html)
+        self.assertIn("compartilhe esta edição", html)
         edition = "https://digest.joaoac.com/digest/2026-09-22"
         self.assertIn(f'href="{edition}?ref=share"', html)
         self.assertIn(
             'href="https://x.com/intent/post?text=Tech+Digest%2C+'
-            "September+22%2C+2026%3A+a+short+list+of+software+engineering"
-            "+articles+worth+reading.&amp;url=https%3A%2F%2Fdigest.joaoac.com"
+            "22+de+setembro+de+2026%3A+leituras+sobre+engenharia"
+            "+de+software+e+IA.&amp;url=https%3A%2F%2Fdigest.joaoac.com"
             '%2Fdigest%2F2026-09-22%3Fref%3Dx"',
             html,
         )
@@ -251,7 +255,7 @@ class ShareDigestTestCase(unittest.TestCase):
         html = render_html_digest(digest=_digest(), sent_at=late)
 
         self.assertIn("/digest/2026-09-23?ref=share", html)
-        self.assertIn("September+23%2C+2026", html)
+        self.assertIn("23+de+setembro+de+2026", html)
 
     def test_uses_configured_site_url(self):
         with patch.dict(os.environ, {"DIGEST_SITE_URL": "http://localhost:3000/"}):
@@ -265,15 +269,15 @@ class ShareDigestTestCase(unittest.TestCase):
             sent_at=SENT_AT,
         )
 
-        self.assertNotIn("share this digest", html)
+        self.assertNotIn("compartilhe esta edição", html)
 
     def test_text_lists_share_links(self):
         text = render_text_digest(digest=_digest(), sent_at=SENT_AT)
 
         self.assertIn(
-            "share this digest\n"
-            "know someone who would like this edition? send it their way.\n"
-            "link to this edition: "
+            "compartilhe esta edição\n"
+            "conhece alguém que vai gostar dessas leituras? encaminhe este e-mail.\n"
+            "link da edição: "
             "https://digest.joaoac.com/digest/2026-09-22?ref=share\n"
             "X: https://x.com/intent/post?text=Tech+Digest",
             text,
@@ -286,7 +290,7 @@ class ShareDigestTestCase(unittest.TestCase):
         )
 
     def test_text_without_send_time_has_no_share_block(self):
-        self.assertNotIn("share this digest", render_text_digest(digest=_digest()))
+        self.assertNotIn("compartilhe esta edição", render_text_digest(digest=_digest()))
 
 
 class SendEmailTestCase(unittest.TestCase):
@@ -310,7 +314,7 @@ class SendEmailTestCase(unittest.TestCase):
                 return_value=response,
             ) as post:
                 result = send_email(
-                    subject="Tech Digest — Sep 22, 2026",
+                    subject="Tech Digest — 22 de setembro de 2026",
                     html_body="<p>Hi</p>",
                     text="Hi",
                 )
@@ -439,8 +443,8 @@ class RenderNoteTestCase(unittest.TestCase):
         html = render_html_digest(digest=_digest(), **kwargs)
         text = render_text_digest(digest=_digest(), **kwargs)
 
-        self.assertNotIn("a note from", html)
-        self.assertNotIn("a note from", text)
+        self.assertNotIn("uma nota do", html)
+        self.assertNotIn("uma nota do", text)
         self.assertEqual(html, render_html_digest(digest={**_digest(), "note": None}, **kwargs))
         self.assertEqual(text, render_text_digest(digest={**_digest(), "note": None}, **kwargs))
 
@@ -448,15 +452,15 @@ class RenderNoteTestCase(unittest.TestCase):
         plain = render_html_digest(digest=_digest(), sent_at=SENT_AT)
         html = render_html_digest(digest={**_digest(), "note": self._note()}, sent_at=SENT_AT)
 
-        self.assertIn(">a note from joão</p>", html)
+        self.assertIn(">uma nota do joão</p>", html)
         self.assertIn("Why &lt;agents&gt; &amp; reviews</a></h2>", html)
         self.assertIn("First &lt;b&gt;paragraph&lt;/b&gt;.</p>", html)
         self.assertIn("Second &amp; last paragraph.</p>", html)
         self.assertNotIn("<b>", html)
         self.assertEqual(html.count('href="https://www.joaoac.com/blog/agents?a=1&amp;b=2"'), 2)
-        self.assertIn(">read the full article&nbsp;&rarr;</a>", html)
-        self.assertLess(html.index("a note from joão"), html.index(">01</td>"))
-        self.assertLess(html.index("read the full article"), html.index(">01</td>"))
+        self.assertIn(">ler o artigo completo&nbsp;&rarr;</a>", html)
+        self.assertLess(html.index("uma nota do joão"), html.index(">01</span>"))
+        self.assertLess(html.index("ler o artigo completo"), html.index(">01</span>"))
 
         # Everything else in the email is untouched: removing the block gives the plain one.
         start = html.index('<tr><td style="padding-top:28px;"><p')
@@ -471,17 +475,17 @@ class RenderNoteTestCase(unittest.TestCase):
         )
 
         self.assertIn(
-            "a note from joão\n"
+            "uma nota do joão\n"
             "Why <agents> & reviews\n"
             "\n"
             "First <b>paragraph</b>.\n"
             "\n"
             "Second & last paragraph.\n"
             "\n"
-            "read the full article: https://www.joaoac.com/blog/agents?a=1&b=2\n",
+            "ler o artigo completo: https://www.joaoac.com/blog/agents?a=1&b=2\n",
             text,
         )
-        self.assertLess(text.index("read the full article"), text.index("1. Tom & Jerry"))
+        self.assertLess(text.index("ler o artigo completo"), text.index("1. Tom & Jerry"))
 
     def test_note_without_a_link_has_no_anchor_or_cta(self):
         note = {**self._note(), "url": ""}
@@ -510,8 +514,8 @@ class RenderNoteTestCase(unittest.TestCase):
     def test_note_is_dropped_when_there_are_no_articles(self):
         digest = {"lookback_hours": 24, "articles": [], "note": self._note()}
 
-        self.assertNotIn("a note from", render_html_digest(digest=digest, sent_at=SENT_AT))
-        self.assertNotIn("a note from", render_text_digest(digest=digest))
+        self.assertNotIn("uma nota do", render_html_digest(digest=digest, sent_at=SENT_AT))
+        self.assertNotIn("uma nota do", render_text_digest(digest=digest))
 
 
 class SendDailyDigestTestCase(unittest.TestCase):
@@ -577,7 +581,7 @@ class SendDailyDigestTestCase(unittest.TestCase):
         send_email_mock.assert_called_once()
         kwargs = send_email_mock.call_args.kwargs
         self.assertEqual(kwargs["to"], ["reader@example.com"])
-        self.assertEqual(kwargs["subject"], "Example")
+        self.assertEqual(kwargs["subject"], "leitura de hoje: Example")
         self.assertIn("Example", kwargs["html_body"])
         self.assertIn("joão coelho", kwargs["html_body"])
         self.assertIn(
@@ -585,11 +589,11 @@ class SendDailyDigestTestCase(unittest.TestCase):
             kwargs["html_body"],
         )
         self.assertIn(
-            "Why: AI agents",
+            "Assunto: agentes de IA",
             kwargs["text"],
         )
         self.assertIn(
-            "Unsubscribe: https://api.digest.joaoac.com/unsubscribe/token-reader-1",
+            "Cancelar inscrição: https://api.digest.joaoac.com/unsubscribe/token-reader-1",
             kwargs["text"],
         )
         mark.assert_called_once()
@@ -601,7 +605,7 @@ class SendDailyDigestTestCase(unittest.TestCase):
         )
         self.assertIn(edition + "?ref=share", kwargs["html_body"])
         self.assertIn(
-            f"link to this edition: {edition}?ref=share",
+            f"link da edição: {edition}?ref=share",
             kwargs["text"],
         )
         revalidate.assert_called_once_with()

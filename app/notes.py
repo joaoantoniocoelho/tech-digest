@@ -20,7 +20,7 @@ from app.db import (
     set_note_approval,
 )
 
-# Notes always link to the English blog; the digest is English only.
+# Preserve approved links and author wording regardless of the interface language.
 BLOG_URL_PREFIXES = ("https://www.joaoac.com/blog/", "https://joaoac.com/blog/")
 PREVIEW_DIR = Path("preview")
 

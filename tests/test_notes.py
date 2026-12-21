@@ -299,10 +299,10 @@ class SendWithNoteTestCase(NoteDatabaseTestCase):
         self.assertEqual(self.send_email.call_count, 2)
         for call in self.send_email.call_args_list:
             html, text = call.kwargs["html_body"], call.kwargs["text"]
-            self.assertIn("a note from joão", html)
+            self.assertIn("uma nota do joão", html)
             self.assertIn(f'href="{URL}"', html)
             self.assertLess(html.index("My post"), html.index("Curated story"))
-            self.assertIn("a note from joão", text)
+            self.assertIn("uma nota do joão", text)
             self.assertLess(text.index("My post"), text.index("Curated story"))
 
         note = self.stored()
@@ -314,7 +314,7 @@ class SendWithNoteTestCase(NoteDatabaseTestCase):
 
         self.run_send()
 
-        self.assertNotIn("a note from joão", "".join(self.bodies()))
+        self.assertNotIn("uma nota do joão", "".join(self.bodies()))
         self.assertEqual(self.stored()["status"], "draft")
 
     def test_rerun_does_not_repeat_the_note(self):
@@ -325,7 +325,7 @@ class SendWithNoteTestCase(NoteDatabaseTestCase):
         self.run_send()
 
         self.assertEqual(self.send_email.call_count, 2)
-        self.assertNotIn("a note from joão", "".join(self.bodies()))
+        self.assertNotIn("uma nota do joão", "".join(self.bodies()))
         self.assertNotIn("My post", "".join(self.bodies()))
 
     def test_same_day_rerun_does_not_attach_the_next_note(self):
@@ -336,7 +336,7 @@ class SendWithNoteTestCase(NoteDatabaseTestCase):
 
         self.run_send()
 
-        self.assertNotIn("a note from joão", "".join(self.bodies()))
+        self.assertNotIn("uma nota do joão", "".join(self.bodies()))
         self.assertEqual(self.stored("second")["status"], "approved")
 
     def test_next_day_takes_the_next_approved_note(self):
@@ -350,7 +350,7 @@ class SendWithNoteTestCase(NoteDatabaseTestCase):
             clock.now.return_value = tomorrow
             self.run_send()
 
-        self.assertIn("a note from joão", "".join(self.bodies()))
+        self.assertIn("uma nota do joão", "".join(self.bodies()))
         self.assertEqual(self.stored("second")["edition_date"], edition_date(tomorrow))
 
     def test_note_stays_approved_when_every_send_fails(self):
@@ -368,7 +368,7 @@ class SendWithNoteTestCase(NoteDatabaseTestCase):
         self.send_email.reset_mock()
         self.run_send()
 
-        self.assertIn("a note from joão", "".join(self.bodies()))
+        self.assertIn("uma nota do joão", "".join(self.bodies()))
         self.assertEqual(self.stored()["status"], "sent")
 
     def test_partial_failure_marks_sent_after_the_first_success(self):
@@ -383,7 +383,7 @@ class SendWithNoteTestCase(NoteDatabaseTestCase):
         self.send_email.side_effect = None
         self.send_email.reset_mock()
         self.run_send()
-        self.assertNotIn("a note from joão", "".join(self.bodies()))
+        self.assertNotIn("uma nota do joão", "".join(self.bodies()))
 
     def test_note_waits_when_there_are_no_articles(self):
         self.approve()
@@ -522,9 +522,9 @@ class NotesCliTestCase(NoteDatabaseTestCase):
         output = self.run_cli("preview", self.write_note())
 
         html = (notes.PREVIEW_DIR / "note-my-post.html").read_text(encoding="utf-8")
-        self.assertIn("a note from joão", html)
+        self.assertIn("uma nota do joão", html)
         self.assertIn("First paragraph.", html)
-        self.assertIn("a note from joão", output)
+        self.assertIn("uma nota do joão", output)
         self.assertIsNone(db.get_note("my-post"))
 
 

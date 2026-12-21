@@ -20,7 +20,9 @@ from app.email import (
     WELCOME_FIRST,
     WELCOME_LATEST,
     WELCOME_LINES,
+    WELCOME_SUBJECT,
     digest_share_links,
+    localized_topic,
 )
 from app.filters import is_blocked_title, is_launch_post
 from app.log import log_event
@@ -275,19 +277,21 @@ def render_text_digest(
 
     lines = [
         "João Coelho Tech Digest",
-        f"Best articles from the last {lookback_hours} hours",
+        f"seleção das últimas {lookback_hours} horas",
         "",
     ]
 
     if not articles:
-        lines.append("No articles passed the relevance threshold.")
+        lines.append("nenhum artigo atingiu a pontuação mínima.")
         if unsubscribe_url:
             lines.append("")
-            lines.append(f"Unsubscribe: {unsubscribe_url}")
+            lines.append(f"Cancelar inscrição: {unsubscribe_url}")
 
         return "\n".join(lines)
 
-    lines.append(f"{len(articles)} article" + ("s" if len(articles) != 1 else "") + " selected")
+    lines.append(
+        "1 artigo selecionado" if len(articles) == 1 else f"{len(articles)} artigos selecionados"
+    )
 
     lines.append("")
 
@@ -319,13 +323,15 @@ def render_text_digest(
         why_interesting = (article["why_interesting"] or "").strip()
 
         if why_interesting:
-            lines.append("Why: " + why_interesting)
+            lines.append("Assunto: " + localized_topic(why_interesting))
             lines.append("")
 
-        lines.append(f"Source: {article['source']}")
+        lines.append(f"Fonte: {article['source']}")
 
         if show_topics and article["topics"]:
-            lines.append("Topics: " + ", ".join(article["topics"]))
+            lines.append(
+                "Tópicos: " + ", ".join(localized_topic(topic) for topic in article["topics"])
+            )
 
         lines.append(article["url"])
 
@@ -350,7 +356,7 @@ def render_text_digest(
 
     if unsubscribe_url:
         lines.append("")
-        lines.append(f"Unsubscribe: {unsubscribe_url}")
+        lines.append(f"Cancelar inscrição: {unsubscribe_url}")
 
     return "\n".join(lines)
 
@@ -362,7 +368,7 @@ def render_text_welcome(
     unsubscribe_url: str | None = None,
 ) -> str:
     lines = [
-        "Welcome to João Coelho Tech Digest",
+        WELCOME_SUBJECT,
         "",
         *WELCOME_LINES,
         "",
@@ -374,7 +380,7 @@ def render_text_welcome(
         lines.append(WELCOME_FIRST)
         if unsubscribe_url:
             lines.append("")
-            lines.append(f"Unsubscribe: {unsubscribe_url}")
+            lines.append(f"Cancelar inscrição: {unsubscribe_url}")
         return "\n".join(lines)
 
     lines.append(WELCOME_LATEST)
