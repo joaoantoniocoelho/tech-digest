@@ -591,20 +591,19 @@ The public version is intentionally small: one editorial profile, one daily edit
 Set `CF_ACCOUNT_ID` and a restricted Workers AI token in `CF_WORKERS_AI_TOKEN` in the
 process environment. Keep secrets out of Git. Before enabling scheduled calls, run
 `python -m app.translation` with these variables exported. It sends two fixed sample
-headlines and one excerpt to Cloudflare, prints validated results and never opens the
-database or sends email. Check the Portuguese wording and factual fidelity.
+headlines to Cloudflare, prints validated results and never opens the
+database or sends email. Check the Portuguese wording and fidelity.
 Each manual test uses account quota outside the scheduled limit.
 
 Set `DIGEST_TRANSLATE=1` after verification and reload the application environment.
 One non-streaming GPT-OSS 120B request covers up to five selected articles before
-delivery to subscribers. Only IDs, titles and bounded RSS excerpts are submitted.
+delivery to subscribers. Only IDs and titles are submitted; there are no summaries.
 SQLite limits scheduled calls to two attempts per UTC day including failures.
 This is a request limit, not an account-wide billing cap: one request stays
-under about 280 neurons, against 10,000 free neurons a day. On Workers Free the
+under about 220 neurons, against 10,000 free neurons a day. On Workers Free the
 allocation is a hard limit; on Workers Paid, usage above it is billed, and every
 other Workers AI call on the account shares it. Unset the flag to stop new
 requests.
 
-The optional SQLite/API fields are `title_pt_br`, `summary_pt_br` and `summary_en`.
-Missing context means no summary. Existing editions are not backfilled. Errors
-leave the source headline available. Curator notes and article URLs are unchanged.
+The optional SQLite/API field is `title_pt_br`. Existing editions are not
+backfilled. Errors leave the source headline available. Curator notes and article URLs are unchanged.

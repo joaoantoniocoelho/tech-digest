@@ -318,8 +318,6 @@ def render_text_digest(
             title_line += f" [{article['relevance_score']}]"
 
         lines.append(title_line)
-        if article.get("summary_pt_br"):
-            lines.extend(["", article["summary_pt_br"]])
         lines.append("")
 
         why_interesting = (article["why_interesting"] or "").strip()

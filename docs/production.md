@@ -151,8 +151,8 @@ docker compose -f compose.prod.yaml up -d
 ### Translated headlines (optional)
 
 With `DIGEST_TRANSLATE=1`, the send job asks Cloudflare Workers AI to translate
-the selected headlines and summarize their RSS excerpts, once per edition
-([architecture.md](architecture.md#translated-headlines-and-summaries)).
+the selected headlines, once per edition
+([architecture.md](architecture.md#translated-headlines)).
 
 - **Token:** create it in the Cloudflare dashboard, Workers AI, "Use REST API",
   "Create a Workers AI API Token". It carries only `Workers AI - Read` and
@@ -166,7 +166,7 @@ the selected headlines and summarize their RSS excerpts, once per edition
   `status=ok`, `partial`, `fallback` (the error type follows) or
   `budget_exhausted`. A fallback is not an incident: the email went out in
   English headlines.
-- **Cost:** at most two calls per UTC day, around 0.1 thousand neurons each,
+- **Cost:** at most two calls per UTC day, about 40 neurons each,
   inside the 10,000 free neurons a day. On a Workers Paid account anything
   above the free allocation is billed, and other Workers AI use on the same
   account shares that allowance.

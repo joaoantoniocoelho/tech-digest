@@ -95,8 +95,6 @@ def init_db():
         )
         migrations = {
             "title_pt_br": "ALTER TABLE articles ADD COLUMN title_pt_br TEXT",
-            "summary_pt_br": "ALTER TABLE articles ADD COLUMN summary_pt_br TEXT",
-            "summary_en": "ALTER TABLE articles ADD COLUMN summary_en TEXT",
             "relevance_score": "ALTER TABLE articles ADD COLUMN relevance_score INTEGER",
             "why_interesting": "ALTER TABLE articles ADD COLUMN why_interesting TEXT",
             "topics": "ALTER TABLE articles ADD COLUMN topics TEXT",
@@ -583,7 +581,7 @@ def get_digest_candidates(
                 topics,
                 discovered_at,
                 processed_at,
-                delivered_at, title_pt_br, summary_pt_br, summary_en
+                delivered_at, title_pt_br
             FROM articles
             WHERE processed_at IS NOT NULL
               AND failed_at IS NULL
@@ -622,11 +620,7 @@ def get_digest_candidates(
             {
                 "id": row["id"],
                 "source": row["source"],
-                **{
-                    key: row[key]
-                    for key in ("title_pt_br", "summary_pt_br", "summary_en")
-                    if row[key]
-                },
+                **({"title_pt_br": row["title_pt_br"]} if row["title_pt_br"] else {}),
                 "title": row["title"],
                 "url": row["url"],
                 "published_at": (row["published_at"]),
@@ -706,7 +700,7 @@ def get_latest_edition() -> dict | None:
                 relevance_score,
                 why_interesting,
                 topics,
-                delivered_at, title_pt_br, summary_pt_br, summary_en
+                delivered_at, title_pt_br
             FROM articles
             WHERE delivered_at = (
                 SELECT MAX(delivered_at)
@@ -734,11 +728,7 @@ def get_latest_edition() -> dict | None:
             {
                 "id": row["id"],
                 "source": row["source"],
-                **{
-                    key: row[key]
-                    for key in ("title_pt_br", "summary_pt_br", "summary_en")
-                    if row[key]
-                },
+                **({"title_pt_br": row["title_pt_br"]} if row["title_pt_br"] else {}),
                 "title": row["title"],
                 "url": row["url"],
                 "published_at": row["published_at"],
@@ -777,7 +767,7 @@ def get_public_edition(edition_date: str) -> dict | None:
         rows = connection.execute(
             """
             SELECT source, title, url, published_at,
-                   why_interesting, topics, title_pt_br, summary_pt_br, summary_en
+                   why_interesting, topics, title_pt_br
             FROM articles
             WHERE date(delivered_at) = ?
             ORDER BY relevance_score DESC, discovered_at DESC, id DESC
@@ -807,11 +797,7 @@ def get_public_edition(edition_date: str) -> dict | None:
             topics = []
         articles.append(
             {
-                **{
-                    key: row[key]
-                    for key in ("title_pt_br", "summary_pt_br", "summary_en")
-                    if row[key]
-                },
+                **({"title_pt_br": row["title_pt_br"]} if row["title_pt_br"] else {}),
                 "title": row["title"],
                 "url": row["url"],
                 "source": row["source"],
@@ -1101,8 +1087,7 @@ def save_translations(items: list[dict]) -> None:
     with get_connection() as connection:
         connection.executemany(
             """
-            UPDATE articles SET title_pt_br=:title_pt_br, summary_pt_br=:summary_pt_br,
-                summary_en=:summary_en WHERE id=:id AND title=:title
+            UPDATE articles SET title_pt_br=:title_pt_br WHERE id=:id AND title=:title
         """,
             items,
         )

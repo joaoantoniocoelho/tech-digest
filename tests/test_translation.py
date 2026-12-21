@@ -56,20 +56,14 @@ class TranslationTest(unittest.TestCase):
             "url": "https://example.org/article",
             "source": "Example",
             "published_at": datetime.now(timezone.utc).isoformat(),
-            "feed_excerpt": "Luxir combines full-text and vector search in one open-source engine, "
-            "with facets and analytics on the same index.",
+            "feed_excerpt": "Luxir combines full-text and vector search in one open-source engine.",
             "why_interesting": "Developer tools",
             "topics": [],
             "relevance_score": 99,
         }
         db.save_article(self.a)
         self.a["id"] = 1
-        self.item = {
-            "id": 1,
-            "title_pt_br": "Busca com Luxir",
-            "summary_pt_br": "Busca textual & vetorial.",
-            "summary_en": "Full-text and vector search.",
-        }
+        self.item = {"id": 1, "title_pt_br": "Busca com Luxir"}
         self.post.return_value = answer([self.item])
 
     def test_reuse_for_all_readers_archive_and_welcome(self):
@@ -77,23 +71,23 @@ class TranslationTest(unittest.TestCase):
         translation.enrich([self.a])
         self.post.assert_called_once()
         payload = self.post.call_args.kwargs["json"]
-        self.assertEqual(set(json.loads(payload["input"])[0]), {"title", "id", "excerpt"})
+        # The excerpt stays home: the model only sees what it has to translate.
+        self.assertEqual(json.loads(payload["input"]), [{"id": 1, "title": "Search with Luxir"}])
         self.assertEqual(self.a["title"], "Search with Luxir")
         self.assertIn("Busca com Luxir", digest_subject(articles=[self.a]))
         digest = {"articles": [self.a], "lookback_hours": 24}
-        html = render_html_digest(digest)
-        self.assertIn("Busca textual &amp; vetorial.", html)
+        self.assertIn("Busca com Luxir", render_html_digest(digest))
         self.assertIn("Busca com Luxir", render_text_digest(digest))
         now = datetime.now(timezone.utc)
         db.mark_articles_delivered([1], now)
         saved = db.get_public_edition(now.date().isoformat())
         self.assertIsNotNone(saved)
         assert saved
-        self.assertEqual(saved["articles"][0]["summary_en"], self.item["summary_en"])
+        self.assertEqual(saved["articles"][0]["title_pt_br"], "Busca com Luxir")
         self.assertEqual(saved["articles"][0]["title"], self.a["title"])
         welcome = db.get_latest_edition()
         self.assertIn("Busca com Luxir", render_html_welcome(welcome))
-        self.assertIn("Busca textual & vetorial.", render_text_welcome(welcome))
+        self.assertIn("Busca com Luxir", render_text_welcome(welcome))
 
     def test_daily_limit_includes_errors(self):
         self.post.side_effect = httpx.ReadTimeout("timeout")
@@ -113,14 +107,15 @@ class TranslationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 translation.translate([self.a])
 
-    def test_no_excerpt_no_summary_and_order_by_id(self):
-        self.post.return_value = answer([{**self.item, "id": 2, "title_pt_br": "Outro"}, self.item])
-        translation.enrich([self.a, {"id": 2, "title": "Other"}])
+    def test_answers_are_matched_by_id_and_carry_only_the_title(self):
+        other = {"id": 2, "title": "Other"}
+        self.post.return_value = answer(
+            [{"id": 2, "title_pt_br": "Outro"}, {**self.item, "summary_pt_br": "Um resumo."}]
+        )
+        translation.enrich([self.a, other])
         self.assertEqual(self.a["title_pt_br"], "Busca com Luxir")
-        self.post.return_value = answer([self.item])
-        result = translation.translate([{**self.a, "feed_excerpt": None}])
-        self.assertIsNone(result[0]["summary_pt_br"])
-        self.assertIsNone(result[0]["summary_en"])
+        self.assertEqual(other["title_pt_br"], "Outro")
+        self.assertNotIn("summary_pt_br", self.a)
 
     def test_invalid_text_and_disabled_mode(self):
         self.post.return_value = answer([{**self.item, "title_pt_br": "<img src=x>"}])
@@ -131,53 +126,21 @@ class TranslationTest(unittest.TestCase):
         self.post.assert_not_called()
 
     def test_code_in_the_title_survives_and_new_markup_does_not(self):
-        article = {
-            **self.a,
-            "title": "Why Vec<T> is not Send",
-            "feed_excerpt": "Vec<T> is Send only when T is Send, because of the auto trait rules, "
-            "and the compiler error says which field breaks it.",
-        }
-        item = {
-            "id": 1,
-            "title_pt_br": "Por que Vec<T> não é Send",
-            "summary_pt_br": "Vec<T> só é Send quando T é Send.",
-            "summary_en": "Vec<T> is Send only when T is Send.",
-        }
+        article = {**self.a, "title": "Why Vec<T> is not Send"}
+        item = {"id": 1, "title_pt_br": "Por que Vec<T> não é Send"}
         self.post.return_value = answer([item])
         self.assertEqual(translation.translate([article]), [item])
-        self.post.return_value = answer([{**item, "summary_pt_br": "Veja <b>Vec<T></b>."}])
-        result = translation.translate([article])
-        self.assertEqual(result[0]["title_pt_br"], item["title_pt_br"])
-        self.assertIsNone(result[0]["summary_pt_br"])
-        self.assertIsNone(result[0]["summary_en"])
-
-    def test_the_feed_footer_does_not_count_as_an_excerpt(self):
-        footer = "Short dek. The post Search with Luxir appeared first on The Example Blog."
-        result = translation.translate([{**self.a, "feed_excerpt": footer}])
-        self.assertEqual(result[0]["title_pt_br"], "Busca com Luxir")
-        self.assertIsNone(result[0]["summary_pt_br"])
-        self.assertIsNone(result[0]["summary_en"])
-
-    def test_the_feed_footer_is_not_sent_to_the_model(self):
-        body = "The post shows how Luxir ranks results. " + self.a["feed_excerpt"]
-        footer = " The post Search with Luxir appeared first on The Example Blog ."
-        translation.translate([{**self.a, "feed_excerpt": body + footer}])
-        sent = json.loads(self.post.call_args.kwargs["json"]["input"])[0]["excerpt"]
-        self.assertEqual(sent, body)
+        self.post.return_value = answer(
+            [{**item, "title_pt_br": "Por que <b>Vec<T></b> não é Send"}]
+        )
+        self.assertEqual(translation.translate([article]), [])
 
     def test_typographic_hyphens_become_plain_ones(self):
         self.post.return_value = answer(
-            [
-                {
-                    **self.item,
-                    "title_pt_br": "Busca open\u2011source",
-                    "summary_en": "Full\u2010text.",
-                }
-            ]
+            [{**self.item, "title_pt_br": "Busca full\u2010text open\u2011source"}]
         )
         result = translation.translate([self.a])
-        self.assertEqual(result[0]["title_pt_br"], "Busca open-source")
-        self.assertEqual(result[0]["summary_en"], "Full-text.")
+        self.assertEqual(result[0]["title_pt_br"], "Busca full-text open-source")
 
     def test_request_waits_longer_than_the_slowest_answer_seen(self):
         translation.translate([self.a])

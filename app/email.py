@@ -259,13 +259,6 @@ def _render_story(
             f'<a href="{_esc(href)}" style="color:{INK};text-decoration:none;">{title_html}</a>'
         )
 
-    summary = _clean(article.get("summary_pt_br"))
-    summary_html = (
-        f'<p style="margin:8px 0;{_sans()}font-size:15px;line-height:21px;'
-        f'color:{COPY};">{_esc(summary)}</p>'
-        if summary
-        else ""
-    )
     meta_html = ""
     if meta:
         meta_html = (
@@ -286,7 +279,7 @@ def _render_story(
         f"{label_html}"
         f'<h2 class="story" style="margin:0;{_sans(600)}{title_size}'
         f'color:{INK};">{title_html}</h2>'
-        f"{summary_html}{meta_html}"
+        f"{meta_html}"
         "</td></tr>"
     )
 
