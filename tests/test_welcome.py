@@ -116,15 +116,16 @@ class RenderWelcomeTestCase(unittest.TestCase):
         self.assertIn("obrigado por se inscrever.", html)
         self.assertIn("confira a última edição", html)
         self.assertIn(
-            "última edição · quinta-feira, 24 de setembro de 2026 · 2 artigos das últimas 24 horas",
+            ">quinta-feira, 24 de setembro de 2026</p>",
             html,
         )
-        self.assertIn(">02</span>", html)
+        self.assertIn(">última edição</span>", html)
+        self.assertIn(">01</td>", html)
+        self.assertIn(">02</td>", html)
         self.assertIn("Tom &amp; Jerry &lt;script&gt;", html)
         self.assertNotIn("<script>", html)
         self.assertIn("https://example.com/a?b=1&amp;c=2", html)
         self.assertIn("Second story", html)
-        self.assertIn(">olá!</span>", html)
         self.assertIn(
             'href="https://digest.joaoac.com/unsubscribe/tok"',
             html,

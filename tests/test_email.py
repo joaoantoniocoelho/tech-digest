@@ -66,7 +66,6 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
             "#424245",
             "#606065",
             "#68686e",
-            "#e5e5ea",
         ):
             self.assertIn(color, html)
         for old_color in ("#f4f4f5", "#18181b", "#1f6a88", "#64a9ca"):
@@ -80,15 +79,10 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
         self.assertNotIn("Georgia", html)
         self.assertNotIn("fonts.googleapis.com", html)
         self.assertIn(">tech digest</span>", html)
-        self.assertIn(">edição de hoje</h1>", html)
-        self.assertIn(
-            "terça-feira, 22 de setembro de 2026 · 1 artigo das últimas 24 horas",
-            html,
-        )
+        self.assertIn(">terça, 22 set</td>", html)
+        self.assertIn(">terça-feira, 22 de setembro de 2026&#847;", html)
         self.assertIn('bgcolor="#c4fa45"', html)
-        self.assertIn(">22 set</span>", html)
-        self.assertIn(">01</span>", html)
-        self.assertIn("border-top:1px solid #e5e5ea;border-bottom:1px solid #e5e5ea;", html)
+        self.assertIn(">ler em example.com&nbsp;&rarr;</a>", html)
         self.assertIn("tech digest, por joão coelho", html)
         self.assertIn("Tom &amp; Jerry &lt;script&gt;", html)
         self.assertNotIn("<script>", html)
@@ -125,7 +119,7 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
             "conhece alguém que ia gostar de saber disso? encaminhe este e-mail.",
             ">link da edição</a>",
             ">linkedin</a>",
-            ">site</a>",
+            ">edições anteriores</a>",
             ">cancelar inscrição</a>",
         ):
             self.assertIn(label, html)
@@ -158,10 +152,9 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
         self.assertNotIn("Compiler design", html)
         self.assertNotIn("Databases", html)
         self.assertNotIn(">Why<", html)
-        self.assertIn("2 artigos das últimas 24 horas", html)
         self.assertIn("Example Feed · 22 set</p>", html)
         self.assertIn(">Second</h2>", html)
-        self.assertIn(">02</span>", html)
+        self.assertIn(">02</td>", html)
         self.assertNotIn(">Second</a>", html)
 
     def test_subject_without_articles_uses_send_date(self):
@@ -219,7 +212,10 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
 
         self.assertEqual(html.count("destaque do dia"), 1)
         self.assertLess(html.index("destaque do dia"), html.index("Tom &amp; Jerry"))
-        self.assertEqual(html.count("font-size:22px;line-height:28px;"), 1)
+        self.assertEqual(html.count("<h1"), 1)
+        self.assertIn("border-top:1px solid #e5e5ea;", html)
+        self.assertLess(html.index("Tom &amp; Jerry"), html.index(">e mais</p>"))
+        self.assertLess(html.index(">e mais</p>"), html.index("Second</a></h2>"))
         self.assertIn("destaque do dia\n1. Tom & Jerry <script>", text)
         self.assertEqual(text.count("destaque do dia"), 1)
 
@@ -229,7 +225,16 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
 
         self.assertNotIn("destaque do dia", html)
         self.assertNotIn("destaque do dia", text)
-        self.assertNotIn("font-size:22px;line-height:28px;", html)
+        self.assertNotIn(">e mais</p>", html)
+
+    def test_a_lead_without_a_link_has_no_button(self):
+        digest = _digest()
+        digest["articles"][0]["url"] = "not-a-url"
+
+        html = render_html_digest(digest=digest, sent_at=SENT_AT)
+
+        self.assertIn("Tom &amp; Jerry &lt;script&gt;</h1>", html)
+        self.assertNotIn(">ler em", html)
 
 
 class TopicNamesTestCase(unittest.TestCase):
@@ -472,7 +477,7 @@ class RenderNoteTestCase(unittest.TestCase):
         self.assertEqual(html, render_html_digest(digest={**_digest(), "note": None}, **kwargs))
         self.assertEqual(text, render_text_digest(digest={**_digest(), "note": None}, **kwargs))
 
-    def test_html_note_comes_before_the_stories(self):
+    def test_html_note_comes_after_the_stories(self):
         plain = render_html_digest(digest=_digest(), sent_at=SENT_AT)
         html = render_html_digest(digest={**_digest(), "note": self._note()}, sent_at=SENT_AT)
 
@@ -483,15 +488,15 @@ class RenderNoteTestCase(unittest.TestCase):
         self.assertNotIn("<b>", html)
         self.assertEqual(html.count('href="https://www.joaoac.com/blog/agents?a=1&amp;b=2"'), 2)
         self.assertIn(">ler o artigo completo&nbsp;&rarr;</a>", html)
-        self.assertLess(html.index("uma nota do joão"), html.index(">01</span>"))
-        self.assertLess(html.index("ler o artigo completo"), html.index(">01</span>"))
+        self.assertLess(html.index("Tom &amp; Jerry"), html.index("uma nota do joão"))
+        self.assertLess(html.index("ler o artigo completo"), html.index("compartilhe esta edição"))
 
         # Everything else in the email is untouched: removing the block gives the plain one.
-        start = html.index('<tr><td style="padding-top:28px;"><p')
+        start = html.index('<tr><td style="padding-top:32px;"><div')
         end = html.index("</td></tr>", start) + len("</td></tr>\n")
         self.assertEqual(html[:start] + html[end:], plain)
 
-    def test_text_note_comes_before_the_stories(self):
+    def test_text_note_comes_after_the_stories(self):
         text = render_text_digest(
             digest={**_digest(), "note": self._note()},
             show_score=False,
@@ -506,10 +511,10 @@ class RenderNoteTestCase(unittest.TestCase):
             "\n"
             "Second & last paragraph.\n"
             "\n"
-            "ler o artigo completo: https://www.joaoac.com/blog/agents?a=1&b=2\n",
+            "ler o artigo completo: https://www.joaoac.com/blog/agents?a=1&b=2",
             text,
         )
-        self.assertLess(text.index("ler o artigo completo"), text.index("1. Tom & Jerry"))
+        self.assertLess(text.index("1. Tom & Jerry"), text.index("uma nota do joão"))
 
     def test_note_without_a_link_has_no_anchor_or_cta(self):
         note = {**self._note(), "url": ""}

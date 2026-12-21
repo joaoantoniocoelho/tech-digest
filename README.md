@@ -230,7 +230,7 @@ Each recipient gets an individual message so unsubscribe links remain private.
 
 Delivery failures are isolated per recipient and do not prevent the remaining subscriber list from receiving the edition.
 
-An edition can open with "a note from joão": a hand-written intro to a new post on the author's blog, sent once and only after explicit approval. See [Authorial notes](docs/editorial.md).
+An edition can close with "uma nota do joão": a hand-written intro to a new post on the author's blog, sent once and only after explicit approval. See [Authorial notes](docs/editorial.md).
 
 Published editions are also available to the public site through `GET /digests` and
 `GET /digests/YYYY-MM-DD`. These read the articles already marked as delivered in
