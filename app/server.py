@@ -132,22 +132,24 @@ def _page(title: str, message: str, token: str | None = None) -> str:
         action = html.escape(f"/unsubscribe/{token}", quote=True)
         form = (
             f'<form method="post" action="{action}">'
-            '<button type="submit">Unsubscribe</button>'
+            '<button type="submit" style="background:#c4fa45;color:#080808;'
+            'padding:12px 18px;border:0;border-radius:8px;">cancelar inscrição</button>'
             "</form>"
         )
 
     return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="pt-BR">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(title)}</title>
 </head>
-<body style="margin:0;background:#000;color:#f4f4f5;font-family:sans-serif;">
+<body style="margin:0;background:#f5f5f7;color:#1d1d1f;font-family:sans-serif;">
 <main style="max-width:32rem;margin:4rem auto;padding:0 1.25rem;">
-<p style="letter-spacing:0.14em;color:#64a9ca;">TECH DIGEST</p>
+<p style="letter-spacing:0.14em;background:#c4fa45;display:inline-block;\
+padding:6px;font-weight:900;">tech digest</p>
 <h1 style="font-weight:600;">{html.escape(title)}</h1>
-<p style="color:#d4d4d8;line-height:1.5;">{html.escape(message)}</p>
+<p style="color:#424245;line-height:1.5;">{html.escape(message)}</p>
 {form}
 </main>
 </body>
@@ -308,8 +310,8 @@ class DigestHandler(BaseHTTPRequestHandler):
             self._reply(
                 404,
                 _page(
-                    "Link not valid",
-                    "This unsubscribe link is not valid.",
+                    "link inválido",
+                    "este link de cancelamento não é válido.",
                 ),
                 content_type="text/html; charset=utf-8",
             )
@@ -318,8 +320,8 @@ class DigestHandler(BaseHTTPRequestHandler):
         self._reply(
             200,
             _page(
-                "Unsubscribe",
-                "Confirm that you want to stop receiving Tech Digest.",
+                "cancelar inscrição",
+                "confirme se quer parar de receber o tech digest.",
                 token=token,
             ),
             content_type="text/html; charset=utf-8",
@@ -331,8 +333,8 @@ class DigestHandler(BaseHTTPRequestHandler):
             self._reply(
                 404,
                 _page(
-                    "Link not valid",
-                    "This unsubscribe link is not valid.",
+                    "link inválido",
+                    "este link de cancelamento não é válido.",
                 ),
                 content_type="text/html; charset=utf-8",
             )
@@ -341,8 +343,8 @@ class DigestHandler(BaseHTTPRequestHandler):
         self._reply(
             200,
             _page(
-                "Unsubscribed",
-                "You will no longer receive Tech Digest.",
+                "inscrição cancelada",
+                "você não receberá mais o tech digest.",
             ),
             content_type="text/html; charset=utf-8",
         )

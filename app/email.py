@@ -20,47 +20,72 @@ PAPER = "#ffffff"
 CANVAS = "#f5f5f7"
 INK = "#1d1d1f"
 COPY = "#424245"
-MUTED = "#6e6e73"
-FAINT = "#86868b"
+MUTED = "#606065"
+FAINT = "#68686e"
 LINE = "#e5e5ea"
 
+ACCENT = "#c4fa45"
 _WEEKDAYS = (
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
+    "segunda-feira",
+    "terça-feira",
+    "quarta-feira",
+    "quinta-feira",
+    "sexta-feira",
+    "sábado",
+    "domingo",
 )
 _MONTHS = (
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
+    "janeiro",
+    "fevereiro",
+    "março",
+    "abril",
+    "maio",
+    "junho",
+    "julho",
+    "agosto",
+    "setembro",
+    "outubro",
+    "novembro",
+    "dezembro",
 )
-_MONTHS_SHORT = (
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-)
+_MONTHS_SHORT = tuple(month[:3] for month in _MONTHS)
+_TOPICS = {
+    "Databases": "bancos de dados",
+    "Systems": "sistemas",
+    "AI models": "modelos de IA",
+    "AI agents": "agentes de IA",
+    "AI-assisted engineering": "engenharia com IA",
+    "Developer tools": "ferramentas para devs",
+    "Software engineering": "engenharia de software",
+    "Engineering culture": "cultura de engenharia",
+    "Security": "segurança",
+    "Big tech developments": "novidades das big techs",
+    "Apple": "Apple",
+    "AI research": "pesquisa em IA",
+    "Startups & SaaS": "startups e SaaS",
+    "Tech business strategy": "estratégia de negócios",
+    "Tech industry market": "mercado de tecnologia",
+    "Software industry": "indústria de software",
+    "Developer careers": "carreira em desenvolvimento",
+    "Open source": "open source",
+    "Languages & frameworks": "linguagens e frameworks",
+    "Developer infrastructure": "infraestrutura para devs",
+    "Self-hosting & local AI": "hospedagem própria e IA local",
+    "Privacy": "privacidade",
+    "Interesting software": "software interessante",
+    "Deep infrastructure": "infraestrutura avançada",
+    "Theoretical AI": "IA teórica",
+    "Hardware projects": "projetos de hardware",
+    "Generic consumer tech": "tecnologia de consumo",
+    "Routine corporate news": "notícias corporativas",
+    "Crypto & Web3": "cripto e Web3",
+    "Gadget reviews": "análises de dispositivos",
+    "Entertainment & culture": "entretenimento e cultura",
+}
+
+
+def localized_topic(value: str) -> str:
+    return " · ".join(_TOPICS.get(part, part) for part in value.split(" · "))
 
 
 def _get_api_key() -> str:
@@ -107,7 +132,7 @@ def _format_calendar_date(
     value: datetime,
     with_weekday: bool = False,
 ) -> str:
-    label = f"{_MONTHS_SHORT[value.month - 1]} {value.day}, {value.year}"
+    label = f"{value.day} de {_MONTHS[value.month - 1]} de {value.year}"
 
     if not with_weekday:
         return label
@@ -119,7 +144,7 @@ def _format_edition_date(
     value: datetime,
 ) -> tuple[str, str]:
     weekday = _WEEKDAYS[value.weekday()]
-    long_date = f"{_MONTHS[value.month - 1]} {value.day}, {value.year}"
+    long_date = f"{value.day} de {_MONTHS[value.month - 1]} de {value.year}"
     return weekday, long_date
 
 
@@ -133,7 +158,7 @@ def _format_article_date(
 
     local = parsed.astimezone()
 
-    return f"{_MONTHS_SHORT[local.month - 1]} {local.day}".lower()
+    return f"{local.day} {_MONTHS_SHORT[local.month - 1]}".lower()
 
 
 SUBJECT_TITLE_LIMIT = 70
@@ -155,7 +180,8 @@ def digest_subject(
     articles: list[dict] | None = None,
 ) -> str:
     sent_at = sent_at or datetime.now().astimezone()
-    lead = _clean((articles or [{}])[0].get("title"))
+    first = (articles or [{}])[0]
+    lead = _clean(first.get("title_pt_br") or first.get("title"))
 
     if not lead:
         return "João Coelho Tech Digest — " + _format_calendar_date(sent_at)
@@ -164,9 +190,9 @@ def digest_subject(
     others = len(articles or []) - 1
 
     if others < 1:
-        return lead
+        return f"leitura de hoje: {lead}"
 
-    return f"{lead} + {others} " + ("link" if others == 1 else "links")
+    return f"destaque: {lead} + {others} " + ("leitura" if others == 1 else "leituras")
 
 
 def _article_href(url: str) -> str:
@@ -176,7 +202,7 @@ def _article_href(url: str) -> str:
 
 
 def _edition_stamp(value: datetime) -> str:
-    return f"{_MONTHS_SHORT[value.month - 1]} {value.day}".lower()
+    return f"{value.day} {_MONTHS_SHORT[value.month - 1]}".lower()
 
 
 def _clean(value: object) -> str:
@@ -190,20 +216,20 @@ def _story_meta(
 ) -> str:
     source = _clean(article.get("source"))
     published = _format_article_date(article.get("published_at"))
-    why = _clean(article.get("why_interesting")).lower()
+    why = localized_topic(_clean(article.get("why_interesting")))
     parts = [part for part in (source, published, why) if part]
 
     if show_topics:
-        topics = (_clean(topic).lower() for topic in article.get("topics") or [])
+        topics = (localized_topic(_clean(topic)) for topic in article.get("topics") or [])
         parts.extend(topic for topic in topics if topic)
 
     if show_score and article.get("relevance_score") is not None:
-        parts.append(f"score {article['relevance_score']}")
+        parts.append(f"nota {article['relevance_score']}")
 
     return " · ".join(parts)
 
 
-FEATURED_LABEL = "today's pick"
+FEATURED_LABEL = "destaque do dia"
 
 
 def _render_story(
@@ -214,7 +240,7 @@ def _render_story(
     show_topics: bool,
     featured: bool = False,
 ) -> str:
-    title = _clean(article.get("title")) or "Untitled"
+    title = _clean(article.get("title_pt_br") or article.get("title")) or "sem título"
     href = _article_href(_clean(article.get("url")))
     meta = _story_meta(article, show_score, show_topics)
     title_size = (
@@ -247,7 +273,8 @@ def _render_story(
     return (
         "<tr>"
         f'<td width="36" valign="top" style="width:36px;padding:18px 12px 18px 0;{border}'
-        f'{_sans()}font-size:13px;line-height:24px;color:{FAINT};">{number:02d}</td>'
+        f'{_sans()}font-size:13px;line-height:24px;color:{INK};">'
+        f'<span style="background:{ACCENT};padding:4px;font-weight:700;">{number:02d}</span></td>'
         f'<td valign="top" style="padding:18px 0;{border}">'
         f"{label_html}"
         f'<h2 class="story" style="margin:0;{_sans(600)}{title_size}'
@@ -257,15 +284,15 @@ def _render_story(
     )
 
 
-SHARE_TITLE = "share this digest"
-SHARE_LINE = "know someone who would like this edition? send it their way."
-SHARE_LINK_LABEL = "link to this edition"
+SHARE_TITLE = "compartilhe esta edição"
+SHARE_LINE = "conhece alguém que vai gostar dessas leituras? encaminhe este e-mail."
+SHARE_LINK_LABEL = "link da edição"
 
 
 def digest_share_links(sent_at: datetime) -> dict[str, str]:
     date = edition_date(sent_at)
     _, long_date = _format_edition_date(datetime.fromisoformat(date))
-    text = f"Tech Digest, {long_date}: a short list of software engineering articles worth reading."
+    text = f"Tech Digest, {long_date}: leituras sobre engenharia de software e IA."
     return share_links(date, text)
 
 
@@ -292,7 +319,9 @@ def _render_share(links: dict[str, str]) -> str:
     )
 
     return (
-        '<tr><td style="padding-top:32px;">'
+        # The box has its own background, so the gap above it is a row, not padding.
+        '<tr><td height="28" style="height:28px;font-size:0;line-height:0;">&nbsp;</td></tr>'
+        f'<tr><td bgcolor="{ACCENT}" style="padding:20px;border-radius:10px;">'
         f'<p style="margin:0;{_sans(600)}font-size:15px;'
         f'line-height:22px;color:{INK};">{SHARE_TITLE}</p>'
         f'<p style="margin:4px 0 0;{_sans()}font-size:14px;'
@@ -302,8 +331,8 @@ def _render_share(links: dict[str, str]) -> str:
     )
 
 
-NOTE_LABEL = "a note from joão"
-NOTE_CTA = "read the full article"
+NOTE_LABEL = "uma nota do joão"
+NOTE_CTA = "ler o artigo completo"
 
 
 def _render_note(note: dict) -> str:
@@ -337,16 +366,16 @@ def _render_note(note: dict) -> str:
 
 
 def _render_footer(unsubscribe_url: str | None) -> str:
-    links = [("website", "https://joaoac.com"), ("x", "https://x.com/joaoac_")]
+    links = [("site", "https://joaoac.com"), ("x", "https://x.com/joaoac_")]
     if unsubscribe_url:
-        links.append(("unsubscribe", unsubscribe_url))
+        links.append(("cancelar inscrição", unsubscribe_url))
 
     separated = _render_links(links, color=FAINT, size=12)
 
     return (
         '<tr><td style="padding-top:32px;">'
         f'<p style="margin:0;{_sans()}font-size:12px;line-height:20px;color:{FAINT};">'
-        f'tech digest, by joão coelho<span style="color:{FAINT};">&nbsp;·&nbsp;</span>'
+        f'tech digest, por joão coelho<span style="color:{FAINT};">&nbsp;·&nbsp;</span>'
         f"{separated}</p>"
         "</td></tr>"
     )
@@ -398,7 +427,7 @@ def _render_document(
     # The site is light only, so the email declares only light and ships no dark styles.
     # Trailing backslashes only wrap long source lines; the rendered HTML is unchanged.
     return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="pt-BR">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -406,6 +435,7 @@ def _render_document(
 <meta name="supported-color-schemes" content="light">
 <style>
 :root {{ color-scheme: light; supported-color-schemes: light; }}
+h1,h2,a {{ overflow-wrap:anywhere; }}
 body, table, td, p, h1, h2, a {{ -webkit-text-size-adjust:100%; }}
 @media only screen and (max-width: 620px) {{
   .canvas-pad {{ padding:12px 8px !important; }}
@@ -424,26 +454,28 @@ bgcolor="{CANVAS}" style="background-color:{CANVAS};">
 <tr><td align="center" class="canvas-pad" bgcolor="{CANVAS}" \
 style="padding:32px 16px;background-color:{CANVAS};">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" \
-bgcolor="{PAPER}" style="width:100%;max-width:600px;background-color:{PAPER};border-radius:24px;">
+bgcolor="{PAPER}" style="width:100%;max-width:600px;background-color:{PAPER};border-radius:14px;">
 <tr><td class="sheet" bgcolor="{PAPER}" \
-style="padding:40px 48px 32px;background-color:{PAPER};border-radius:24px;">
+style="border-top:8px solid {ACCENT};padding:36px 42px 32px;\
+background-color:{PAPER};border-radius:14px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-<tr>
-<td valign="top">
-<p style="margin:0;{_sans(600)}font-size:13px;line-height:18px;color:{MUTED};">tech digest</p>
-<h1 class="heading" style="margin:6px 0 0;{_sans(700)}font-size:28px;line-height:31px;\
-letter-spacing:-0.015em;color:{INK};">{_esc(heading)}</h1>
-<p style="margin:6px 0 0;{_sans()}font-size:14px;line-height:20px;color:{MUTED};">\
-{_esc(subtitle)}</p>
+<tr><td style="padding-bottom:24px;">
+<a href="https://digest.joaoac.com/" style="text-decoration:none;color:{INK};">
+<img src="https://digest.joaoac.com/digest.png" width="36" height="36" \
+alt="" style="vertical-align:middle;border:0;border-radius:6px;">
+<span style="{_sans(900)}font-size:25px;letter-spacing:-1px;\
+vertical-align:middle;">tech digest</span></a>
 </td>
-<td width="80" valign="top" align="right" style="width:80px;padding-left:16px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0">
-<tr><td width="64" height="64" align="center" valign="middle" bgcolor="{INK}" \
-style="width:64px;height:64px;border-radius:16px;background-color:{INK};\
-{_sans(700)}font-size:13px;line-height:15px;color:{PAPER};">{_esc(stamp)}</td></tr>
-</table>
-</td>
-</tr>
+<td align="right" style="padding-bottom:24px;">
+<span style="background-color:{ACCENT};color:{INK};padding:5px 8px;{_sans(700)}\
+font-size:13px;white-space:nowrap;">{_esc(stamp)}</span>
+</td></tr>
+<tr><td colspan="2" style="border-top:3px solid {INK};padding-top:22px;">
+<h1 class="heading" style="margin:0;{_sans(900)}font-size:38px;\
+line-height:41px;letter-spacing:-0.045em;color:{INK};">{_esc(heading)}</h1>
+<p style="margin:8px 0 0;{_sans()}font-size:14px;\
+line-height:20px;color:{MUTED};">{_esc(subtitle)}</p>
+</td></tr>
 </table>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
 {rows}
@@ -458,8 +490,9 @@ style="width:64px;height:64px;border-radius:16px;background-color:{INK};\
 
 
 def _edition_label(count: int, lookback_hours: int) -> str:
-    noun = "article" if count == 1 else "articles"
-    return f"{count} {noun} from the last {lookback_hours} hours"
+    noun = "artigo" if count == 1 else "artigos"
+    period = "da última hora" if lookback_hours == 1 else f"das últimas {lookback_hours} horas"
+    return f"{count} {noun} {period}"
 
 
 def _edition_line(value: datetime, count: int, lookback_hours: int) -> str:
@@ -490,25 +523,25 @@ def render_html_digest(
         if note:
             rows = _render_note(note) + "\n" + rows
     else:
-        rows = _render_paragraph("no articles passed the relevance threshold.")
+        rows = _render_paragraph("nenhum artigo atingiu a pontuação mínima.")
 
     return _render_document(
         preheader=f"{edition_line}.",
         stamp=_edition_stamp(sent_at),
-        heading="today's edition",
+        heading="edição de hoje",
         subtitle=edition_line,
         rows=f"{rows}\n{_render_footer(unsubscribe_url)}",
     )
 
 
-WELCOME_SUBJECT = "Welcome to João Coelho Tech Digest"
+WELCOME_SUBJECT = "Boas-vindas ao Tech Digest"
 WELCOME_LINES = (
-    "thanks for subscribing.",
-    "every morning you will get a short edition with the technology "
-    "stories worth your time, picked from a small set of trusted sources.",
+    "obrigado por se inscrever.",
+    "todo dia às 7h de Brasília, você recebe até cinco leituras sobre engenharia de software, IA e "
+    "tecnologia. os artigos abrem direto na fonte, no idioma original.",
 )
-WELCOME_LATEST = "while you wait for the next one, here is the latest edition."
-WELCOME_FIRST = "your first edition arrives with the next morning send."
+WELCOME_LATEST = "enquanto a próxima não chega, confira a última edição."
+WELCOME_FIRST = "sua primeira edição chega no próximo envio, às 7h de Brasília."
 
 
 def render_html_welcome(
@@ -535,7 +568,7 @@ def render_html_welcome(
             + "\n"
             + _render_paragraph(WELCOME_LATEST, top="16px")
             + "\n"
-            + _render_paragraph(f"latest edition · {edition_line}", top="20px", color=MUTED)
+            + _render_paragraph(f"última edição · {edition_line}", top="20px", color=MUTED)
             + "\n"
             + _render_stories(articles, show_score, show_topics, top="16px")
         )
@@ -546,8 +579,8 @@ def render_html_welcome(
 
     return _render_document(
         preheader=preheader,
-        stamp="welcome",
-        heading="welcome to tech digest",
+        stamp="olá!",
+        heading="boas-vindas ao tech digest",
         subtitle=WELCOME_LINES[0],
         rows=f"{rows}\n{_render_footer(unsubscribe_url)}",
     )

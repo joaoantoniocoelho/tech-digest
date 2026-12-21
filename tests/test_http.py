@@ -549,7 +549,7 @@ class HttpApiTestCase(unittest.TestCase):
 
         page_status, _headers, page = self.request("GET", f"/unsubscribe/{token}")
         self.assertEqual(page_status, 200)
-        self.assertIn(b"Confirm that you want to stop", page)
+        self.assertIn(b"confirme se quer parar", page)
         self.assertNotIn(token.encode(), page.split(b"action=", 1)[0])
         with db.get_connection() as connection:
             status = connection.execute("SELECT status FROM subscribers").fetchone()["status"]
@@ -560,7 +560,7 @@ class HttpApiTestCase(unittest.TestCase):
             f"/unsubscribe/{token}",
         )
         self.assertEqual(post_status, 200)
-        self.assertIn(b"no longer receive", body)
+        self.assertIn("não receberá mais".encode(), body)
         with db.get_connection() as connection:
             status = connection.execute("SELECT status FROM subscribers").fetchone()["status"]
         self.assertEqual(status, "unsubscribed")
@@ -576,7 +576,7 @@ class HttpApiTestCase(unittest.TestCase):
             "/unsubscribe/this-token-does-not-exist-at-all",
         )
         self.assertEqual(missing_status, 404)
-        self.assertIn(b"not valid", missing)
+        self.assertIn("não é válido".encode(), missing)
         self.assertNotIn(b"reader@example.com", missing)
 
     def test_edition_shows_only_a_sent_note(self):

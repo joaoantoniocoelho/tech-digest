@@ -18,6 +18,7 @@ from app.subscribers import (
     list_active_subscribers,
     unsubscribe_url,
 )
+from app.translation import enrich
 
 # from app.telegram import send_message
 
@@ -58,6 +59,7 @@ def send_daily_digest() -> dict:
     show_score = config.get("show_score", False)
     show_topics = config.get("show_topics", False)
     sent_at = datetime.now().astimezone()
+    enrich(articles)
     subject = digest_subject(sent_at, articles)
     note = get_pending_note(edition_date(sent_at))
 

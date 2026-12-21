@@ -112,19 +112,19 @@ class RenderWelcomeTestCase(unittest.TestCase):
             unsubscribe_url="https://digest.joaoac.com/unsubscribe/tok",
         )
 
-        self.assertIn(">welcome to tech digest</h1>", html)
-        self.assertIn("thanks for subscribing.", html)
-        self.assertIn("here is the latest edition", html)
+        self.assertIn(">boas-vindas ao tech digest</h1>", html)
+        self.assertIn("obrigado por se inscrever.", html)
+        self.assertIn("confira a última edição", html)
         self.assertIn(
-            "latest edition · thursday, september 24, 2026 · 2 articles from the last 24 hours",
+            "última edição · quinta-feira, 24 de setembro de 2026 · 2 artigos das últimas 24 horas",
             html,
         )
-        self.assertIn(">02</td>", html)
+        self.assertIn(">02</span>", html)
         self.assertIn("Tom &amp; Jerry &lt;script&gt;", html)
         self.assertNotIn("<script>", html)
         self.assertIn("https://example.com/a?b=1&amp;c=2", html)
         self.assertIn("Second story", html)
-        self.assertIn(">welcome</td>", html)
+        self.assertIn(">olá!</span>", html)
         self.assertIn(
             'href="https://digest.joaoac.com/unsubscribe/tok"',
             html,
@@ -134,9 +134,9 @@ class RenderWelcomeTestCase(unittest.TestCase):
     def test_html_without_edition(self):
         html = render_html_welcome(edition=None, sent_at=SENT_AT)
 
-        self.assertIn(">welcome to tech digest</h1>", html)
-        self.assertIn("your first edition arrives with the next morning send.", html)
-        self.assertNotIn("latest edition", html)
+        self.assertIn(">boas-vindas ao tech digest</h1>", html)
+        self.assertIn("sua primeira edição chega no próximo envio, às 7h de Brasília.", html)
+        self.assertNotIn("última edição", html)
         self.assertNotIn("unsubscribe", html)
 
     def test_text_includes_latest_edition(self):
@@ -145,13 +145,15 @@ class RenderWelcomeTestCase(unittest.TestCase):
             unsubscribe_url="https://digest.joaoac.com/unsubscribe/tok",
         )
 
-        self.assertTrue(text.startswith("Welcome to João Coelho Tech Digest"))
-        self.assertIn("here is the latest edition", text)
+        self.assertTrue(text.startswith("Boas-vindas ao Tech Digest"))
+        self.assertIn("confira a última edição", text)
         self.assertIn("1. Tom & Jerry <script>", text)
         self.assertIn("2. Second story", text)
         self.assertNotIn("[90]", text)
-        self.assertEqual(text.count("Unsubscribe:"), 1)
-        self.assertTrue(text.endswith("Unsubscribe: https://digest.joaoac.com/unsubscribe/tok"))
+        self.assertEqual(text.count("Cancelar inscrição:"), 1)
+        self.assertTrue(
+            text.endswith("Cancelar inscrição: https://digest.joaoac.com/unsubscribe/tok")
+        )
 
     def test_text_without_edition(self):
         text = render_text_welcome(
@@ -159,8 +161,8 @@ class RenderWelcomeTestCase(unittest.TestCase):
             unsubscribe_url="https://digest.joaoac.com/unsubscribe/tok",
         )
 
-        self.assertIn("your first edition arrives with the next morning send.", text)
-        self.assertIn("Unsubscribe: https://digest.joaoac.com/unsubscribe/tok", text)
+        self.assertIn("sua primeira edição chega no próximo envio, às 7h de Brasília.", text)
+        self.assertIn("Cancelar inscrição: https://digest.joaoac.com/unsubscribe/tok", text)
 
 
 class SendWelcomeEmailTestCase(unittest.TestCase):

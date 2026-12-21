@@ -485,7 +485,7 @@ class DigestWhyPrefixTestCase(unittest.TestCase):
         )
 
         self.assertIn(
-            "Why: AI agents · Developer tools",
+            "Assunto: agentes de IA · ferramentas para devs",
             output,
         )
 
@@ -508,7 +508,7 @@ class DigestWhyPrefixTestCase(unittest.TestCase):
             show_topics=False,
         )
 
-        self.assertNotIn("Why:", output)
+        self.assertNotIn("Assunto:", output)
 
 
 class RuntimeCleanupTestCase(unittest.TestCase):

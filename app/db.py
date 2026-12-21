@@ -89,7 +89,12 @@ def init_db():
 
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(articles)")}
 
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS translation_usage "
+            "(day TEXT PRIMARY KEY, attempts INTEGER NOT NULL)"
+        )
         migrations = {
+            "title_pt_br": "ALTER TABLE articles ADD COLUMN title_pt_br TEXT",
             "relevance_score": "ALTER TABLE articles ADD COLUMN relevance_score INTEGER",
             "why_interesting": "ALTER TABLE articles ADD COLUMN why_interesting TEXT",
             "topics": "ALTER TABLE articles ADD COLUMN topics TEXT",
@@ -576,7 +581,7 @@ def get_digest_candidates(
                 topics,
                 discovered_at,
                 processed_at,
-                delivered_at
+                delivered_at, title_pt_br
             FROM articles
             WHERE processed_at IS NOT NULL
               AND failed_at IS NULL
@@ -615,6 +620,7 @@ def get_digest_candidates(
             {
                 "id": row["id"],
                 "source": row["source"],
+                **({"title_pt_br": row["title_pt_br"]} if row["title_pt_br"] else {}),
                 "title": row["title"],
                 "url": row["url"],
                 "published_at": (row["published_at"]),
@@ -694,7 +700,7 @@ def get_latest_edition() -> dict | None:
                 relevance_score,
                 why_interesting,
                 topics,
-                delivered_at
+                delivered_at, title_pt_br
             FROM articles
             WHERE delivered_at = (
                 SELECT MAX(delivered_at)
@@ -722,6 +728,7 @@ def get_latest_edition() -> dict | None:
             {
                 "id": row["id"],
                 "source": row["source"],
+                **({"title_pt_br": row["title_pt_br"]} if row["title_pt_br"] else {}),
                 "title": row["title"],
                 "url": row["url"],
                 "published_at": row["published_at"],
@@ -760,7 +767,7 @@ def get_public_edition(edition_date: str) -> dict | None:
         rows = connection.execute(
             """
             SELECT source, title, url, published_at,
-                   why_interesting, topics
+                   why_interesting, topics, title_pt_br
             FROM articles
             WHERE date(delivered_at) = ?
             ORDER BY relevance_score DESC, discovered_at DESC, id DESC
@@ -790,6 +797,7 @@ def get_public_edition(edition_date: str) -> dict | None:
             topics = []
         articles.append(
             {
+                **({"title_pt_br": row["title_pt_br"]} if row["title_pt_br"] else {}),
                 "title": row["title"],
                 "url": row["url"],
                 "source": row["source"],
@@ -1061,3 +1069,25 @@ def database_summary(path: Path | None = None) -> dict[str, str | int | None]:
         connection.close()
 
     return summary
+
+
+def reserve_translation() -> bool:
+    """Count even failed attempts, across restarts. SQLite date('now') uses UTC."""
+    with get_connection() as connection:
+        return (
+            connection.execute("""
+            INSERT INTO translation_usage(day, attempts) VALUES(date('now'), 1)
+            ON CONFLICT(day) DO UPDATE SET attempts=attempts+1 WHERE attempts < 2
+        """).rowcount
+            == 1
+        )
+
+
+def save_translations(items: list[dict]) -> None:
+    with get_connection() as connection:
+        connection.executemany(
+            """
+            UPDATE articles SET title_pt_br=:title_pt_br WHERE id=:id AND title=:title
+        """,
+            items,
+        )
