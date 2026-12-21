@@ -30,7 +30,7 @@ Nothing needs to be started by hand after a reboot or a deploy.
 | What | When (America/Sao_Paulo) | How |
 | --- | --- | --- |
 | Collect feeds | 00:00, 04:00, 08:00, 12:00, 16:00, 20:00 and 06:45 | scheduler inside `app` |
-| Classify and score | 06:50 | scheduler inside `app` |
+| Choose the edition and label it | 06:50 | scheduler inside `app` |
 | Send the digest | 07:00 | scheduler inside `app` |
 | Restart after crash or reboot | always | `restart: unless-stopped` |
 | Deploy | every push to `master` that passes `check` | `.github/workflows/deploy.yml` |
@@ -77,7 +77,7 @@ already running.
 
 ```bash
 scripts/prod app.main            # collect feeds
-scripts/prod app.process_daily   # classify and score
+scripts/prod app.process_daily   # choose the edition and label it
 scripts/prod app.send_digest     # SENDS REAL EMAIL to every active subscriber
 ```
 
@@ -136,8 +136,8 @@ DIGEST_REVALIDATE_TOKEN=...        # same value as the site's secret
 TELEGRAM_BOT_TOKEN=...             # optional operator alerts
 TELEGRAM_CHAT_ID=...
 TUNNEL_TOKEN=...                   # Cloudflare Tunnel token, used by the tunnel container
-CF_ACCOUNT_ID=...                  # optional: Cloudflare account for translated headlines
-CF_WORKERS_AI_TOKEN=...            # optional: token with Workers AI Read and Edit only
+CF_ACCOUNT_ID=...                  # Cloudflare account for the editor and translated headlines
+CF_WORKERS_AI_TOKEN=...            # token with Workers AI Read and Edit only
 DIGEST_TRANSLATE=0                 # 1 turns the translation on, see below
 ```
 
@@ -166,10 +166,15 @@ the selected headlines, once per edition
   `status=ok`, `partial`, `fallback` (the error type follows) or
   `budget_exhausted`. A fallback is not an incident: the email went out in
   English headlines.
-- **Cost:** at most two calls per UTC day, about 40 neurons each,
-  inside the 10,000 free neurons a day. On a Workers Paid account anything
-  above the free allocation is billed, and other Workers AI use on the same
-  account shares that allowance.
+- **Cost:** at most two calls per UTC day, about 40 neurons each.
+
+### Cloudflare Workers AI
+
+The editor ([curation.md](curation.md)) uses the same account and token, with no
+switch of its own: without the variables the edition is chosen by weight alone.
+It makes two calls a day, about 600 neurons in total, against the 10,000 free
+neurons a day. On a Workers Paid account anything above the free allocation is
+billed, and other Workers AI use on the same account shares that allowance.
 
 ## Backups and restore
 
@@ -201,7 +206,7 @@ Files under `data/` belong to root because the container writes them.
 
 | Symptom | Check |
 | --- | --- |
-| No email this morning | `logs --since 24h app \| grep -E "job_\|digest_send"`. `reason=no_articles` means nothing passed the threshold: that is normal, not a failure. `job_finish job=send status=error` has the redacted error. |
+| No email this morning | `logs --since 24h app \| grep -E "job_\|digest_send"`. `reason=no_articles` means the news desk found no story to send: look at `event=newsroom` and `event=collect_signals` for that morning. `job_finish job=send status=error` has the redacted error. |
 | Site says the service is unavailable | `docker compose -f compose.prod.yaml ps`: both containers must be running and `app` healthy. Then `logs --tail 50 tunnel`. |
 | `health` is 503 | The database cannot be opened. Check disk space (`df -h`) and `scripts/prod app.backup --check`. |
 | A job never finishes | The lock expires by itself 90 seconds after a job stops sending heartbeats; the next slot then runs. |

@@ -4,9 +4,7 @@ from app.classifier import (
     _match_counts,
     classify_article,
 )
-from app.content import fetch_article_content
 from app.db import (
-    get_connection,
     record_processing_error,
     save_classification,
 )
@@ -24,23 +22,6 @@ def _sanitize_error(error: Exception) -> str:
     from app.log import redact_text
 
     return redact_text(f"{type(error).__name__}: {error}")
-
-
-def _stored_processing_attempts(article_id: int) -> int:
-    with get_connection() as connection:
-        row = connection.execute(
-            """
-            SELECT processing_attempts
-            FROM articles
-            WHERE id = ?
-            """,
-            (article_id,),
-        ).fetchone()
-
-    if row is None:
-        return 0
-
-    return row["processing_attempts"]
 
 
 def _metadata_only_classification_content(
@@ -134,35 +115,19 @@ def _process_article(
     print(f"Processing: [{article['source']}] {article['title']}")
 
     try:
-        content = fetch_article_content(article["url"])
+        # The newsroom already opened the page; its text is never stored.
+        content = article["text"]
 
         if content:
-            print(f"Extracted: {len(content)} characters")
-
+            print(f"Article text: {len(content)} characters")
         else:
             content = _get_fallback_content(article)
 
             if content:
-                print(f"Article extraction failed; using RSS excerpt ({len(content)} characters)")
-
+                print(f"No article text; using RSS excerpt ({len(content)} characters)")
             else:
-                if _stored_processing_attempts(article["id"]) >= 1:
-                    print("Article content unavailable after retry; using title/URL metadata only")
-
-                    content = _metadata_only_classification_content(article)
-
-                else:
-                    print("Content unavailable. No usable RSS excerpt.")
-
-                    _record_failure(
-                        article_id=article["id"],
-                        error=(
-                            "Could not extract article content "
-                            "and no usable RSS excerpt was available"
-                        ),
-                    )
-
-                    return False
+                print("No article text or RSS excerpt; using title/URL metadata only")
+                content = _metadata_only_classification_content(article)
 
         classification_content = _prepare_classification_content(content)
 

@@ -20,42 +20,35 @@ few links worth opening
 
 It behaves like a daily personal newspaper.
 
-Collection is cheap and runs throughout the day. Classification calls TypeSafe Jev once per article, so it runs once per day before the digest is sent.
+Collection is cheap and runs throughout the day. The edition is chosen once, before the digest is sent: an AI editor picks from a shortlist, and TypeSafe Jev labels only what was picked. How the choice works is in [curation.md](curation.md).
 
 ## High-Level Flow
 
 ```text
 Internet
    |
-   | RSS / Atom every 4 hours
+   | RSS / Atom, Hacker News, Lobsters, Techmeme every 4 hours
    v
-Feed Collector
+Collector
    |
    v
-SQLite metadata
+SQLite metadata and signals
    |
-   | daily classification of recent unprocessed articles
+   | once a day
    v
-Article Fetcher
-   |
-   v
-Content Extractor
-   |
-   | temporary text
-   v
-TypeSafe Jev
+News desk: links -> stories -> shortlist
    |
    v
-Feature Vector
+AI editor: finalists -> pages opened -> final order
    |
    v
-Deterministic Scoring
+TypeSafe Jev labels the finalists
    |
    v
-SQLite
+SQLite (the plan of the day)
    |
    v
-Digest Builder
+Digest Builder: limits, no repeats
    |
    v
 Email
@@ -69,15 +62,17 @@ Implemented in:
 
 ```text
 app/rss.py
+app/signals.py
 app/main.py
 ```
 
 Responsibilities:
 
 - fetch RSS and Atom feeds;
+- read what Hacker News, Lobsters and Techmeme are pointing at, and how strongly;
 - normalize basic article metadata;
 - persist new URLs in SQLite;
-- exit without classifying anything.
+- exit without choosing or classifying anything.
 
 The collector exists primarily so that articles are not lost when a feed only exposes a limited number of recent entries.
 
@@ -120,13 +115,18 @@ processing_attempts
 last_processing_error
 failed_at
 delivered_at
+signals
+desk
+desk_rank
 ```
 
 The article URL is unique and acts as the primary deduplication mechanism.
 
 Full article text is deliberately not stored.
 
-Eligibility for daily classification uses `published_at` when it can be parsed, and `discovered_at` only as a fallback. This prevents a first import of a new RSS source from treating older feed entries as fresh news.
+`signals` is what the aggregators said about the link, `desk` and `desk_rank` are the editor's notes and order for the day's plan.
+
+Eligibility for the daily choice uses `published_at` when it can be parsed, and `discovered_at` only as a fallback. This prevents a first import of a new RSS source from treating older feed entries as fresh news.
 
 ## Content Fetching
 
@@ -160,7 +160,7 @@ The extracted text exists only in memory during processing.
 
 Once classification finishes, it is discarded.
 
-If extraction fails, a sufficiently long RSS excerpt may be used as a fallback. If both are unavailable, the first attempt is retried. A later attempt classifies from the title and URL only, with instructions to stay conservative and not infer unsupported details. That fallback text is not stored. Long articles are truncated before they are sent to the model, keeping the beginning and the end.
+The page is opened once, when the story becomes a finalist: the same read tells whether it opens for any reader, feeds the editor's second pass and feeds the classifier. If there is no text, a sufficiently long RSS excerpt is used. If both are unavailable, the classifier works from the title and URL only, with instructions to stay conservative and not infer unsupported details. That fallback text is not stored. Long articles are truncated before they are sent to the model, keeping the beginning and the end.
 
 ## Classification
 
@@ -269,34 +269,9 @@ app/processor.py
 app/process_daily.py
 ```
 
-The daily processor classifies every eligible unprocessed article in the configured lookback window.
+The daily processor plans the edition (`app/newsroom.py`) and then classifies the finalists that have no labels yet, sequentially, with the text the news desk already read. The other articles are never sent to the classifier.
 
-There is no fixed batch size and no round-robin source selection. If 7 articles are eligible, it processes 7. If 83 are eligible, it processes 83, sequentially.
-
-```text
-unprocessed article in daily window
-       |
-       v
-fetch article
-       |
-       v
-extract content
-       |
-       v
-classify features
-       |
-       v
-calculate score
-       |
-       v
-save derived data
-```
-
-TypeSafe API calls remain sequential. The processor does not run inference in parallel.
-
-Articles that cannot be classified increment `processing_attempts`. After the maximum number of attempts they are marked with `failed_at` so they do not block the pipeline forever. A missing article body is retried once, then classified from title and URL metadata so a permanent fetch failure does not leave the article unclassified.
-
-In-flight retries remain eligible even if they have aged slightly outside the daily window. Historical articles that were never attempted are left unprocessed.
+Articles that cannot be classified increment `processing_attempts` and record the error. They stay in the plan: a link without labels is still worth sending.
 
 ## Digest and Delivery
 
@@ -309,22 +284,15 @@ app/email.py
 app/telegram.py
 ```
 
-The digest selects recent classified articles that:
+The digest takes the plan of the day in the editor's order and applies the limits of `config/digest.yaml`: article cap, AI, essays, links per site, Hacker News and Lobsters, and no story from this edition or the last 5 days (`dedup_lookback_days`). The full list is in [curation.md](curation.md#rules-in-code). If the 06:50 job left no plan, the send job makes one first.
 
-- fall inside the digest lookback window (`lookback_hours: 24`, or the source's own `lookback_hours` in `config/sources.yaml`, 72 for blogs that publish a few times a week);
-- meet the relevance threshold (`minimum_score: 70`); on a day with fewer than 3 such articles (`minimum_articles`), the edition is topped up to 3 with the best ones at or above `fallback_minimum_score: 60`, so the digest stays daily;
-- stay under the article cap (`maximum_articles: 5`);
-- respect the per-source cap, the combined aggregator cap and the fixed title rules (`source_limits`, `aggregators`, `title_filters`);
-- do not repeat a story from this edition or from the last 3 days (`dedup_lookback_days`);
-- have not already been delivered.
-
-The HTML email mirrors the sample on digest.joaoac.com: same colors, lowercase copy, light only, numbered list with each article's source, date and Why labels on one line. The copy is in Brazilian Portuguese; topic labels are stored in English and translated when the email is rendered (`_TOPICS` in `app/email.py`, the same table as the site's `topics.ts`). The first article is the edition's pick: larger title, a "destaque do dia" label, and its title becomes the subject line (`destaque: <title> + N leituras`). Scores and topic lists are hidden in the email by default (`show_score` / `show_topics` in `config/digest.yaml`).
+The HTML email mirrors the sample on digest.joaoac.com: same colors, lowercase copy, light only, numbered list with each article's source, date and Why labels on one line. The copy is in Brazilian Portuguese; topic labels are stored in English and translated when the email is rendered (`_TOPICS` in `app/email.py`, the same table as the site's `topics.ts`). The first article is the edition's pick: larger title, a "destaque do dia" label, and its title is the subject line, and the others follow in the preview text (`E mais: ...`). Scores and topic lists are hidden in the email by default (`show_score` / `show_topics` in `config/digest.yaml`).
 
 Delivery goes through Resend (`digest.joaoac.com`). The digest is built once, then sent separately to each active subscriber with that subscriber's unsubscribe link. Articles are marked delivered when at least one send succeeds. `send_digest` does not call Telegram.
 
 ### Translated headlines
 
-Implemented in `app/translation.py`, off unless `DIGEST_TRANSLATE=1`. Jev still classifies and the ranking still picks the edition; this step only rewrites the headline the reader sees. Right before the fan-out, `send_digest` makes one non-streaming call to Cloudflare Workers AI (`@cf/openai/gpt-oss-120b`, Responses API, low reasoning effort, temperature 0.2) with the id and the title of each selected article, at most five. The answer fills `title_pt_br` in `articles`, so every subscriber, the public API, the archive and the welcome email reuse the same text. The original `title` is never replaced.
+Implemented in `app/translation.py`, off unless `DIGEST_TRANSLATE=1`. The editor picks the edition; this step only rewrites the headline the reader sees. Right before the fan-out, `send_digest` makes one non-streaming call to Cloudflare Workers AI (`@cf/openai/gpt-oss-120b`, Responses API, low reasoning effort, temperature 0.2) with the id and the title of each selected article, at most five. The answer fills `title_pt_br` in `articles`, so every subscriber, the public API, the archive and the welcome email reuse the same text. The original `title` is never replaced.
 
 - **No summaries.** The model sees titles only. Summaries from RSS excerpts were tried and left out: most feeds in an edition send no usable excerpt, and the model completed the thin ones from the title.
 - **Validation.** Unknown or repeated ids discard the whole answer. A title with a link, or with markup the original does not have (`Vec<T>` copied from the title is fine), is dropped and that article stays in English. Typographic hyphens become ASCII.
@@ -363,7 +331,7 @@ The database path is `DIGEST_DB_PATH`. It defaults to `data/digest.db`.
 
 Compose loads `.env` and uses normal Docker networking. It does not use `network_mode: host` and does not talk to a local Ollama instance.
 
-Classification requires outbound HTTPS to `api.typesafe.ai`. Logs redact API keys, the Telegram bot token, job tokens, email addresses, and unsubscribe tokens.
+The editor and the translation require outbound HTTPS to `api.cloudflare.com`, and classification to `api.typesafe.ai`. Logs redact API keys, the Telegram bot token, job tokens, email addresses, and unsubscribe tokens.
 
 ## Scheduling
 

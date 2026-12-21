@@ -1,60 +1,34 @@
-# Classification lookback. 28 hours covers the 24-hour newspaper
-# window plus the 4-hour RSS collection cadence, so articles
-# published after the last collection before processing are still
-# classified the next morning. In-flight retries (articles that
-# already have processing_attempts > 0) remain eligible even
-# outside this window until they succeed or hit the attempt limit.
+# What counts as today's news. 28 hours covers the 24-hour newspaper window
+# plus the 4-hour collection cadence, so an article published right after the
+# last collection still gets its chance the next morning. Sources that publish
+# less have their own window in sources.yaml.
 processing_lookback_hours: 28
 
-# Digest selection window, based on published_at with
-# discovered_at as fallback. Keep this near 24 hours so the
-# digest stays a daily newspaper rather than a historical archive.
+# Shown to the reader as the period the edition covers.
 lookback_hours: 24
-minimum_score: 70
 maximum_articles: 5
-
-# Keeps the digest daily. When fewer than `minimum_articles` pass
-# `minimum_score`, the edition is topped up to that size with the
-# best candidates at or above `fallback_minimum_score`. The same
-# title rules, source caps and deduplication apply to them.
-minimum_articles: 3
-fallback_minimum_score: 60
 
 show_score: false
 show_topics: false
 
-# Editorial diversity. Each article's group is the group of its
-# strongest topic (see `group` in interests.yaml). Once a group
-# already has `free_per_group` articles (default 1), each further
-# article from it ranks `penalty` points lower per extra item.
-# This only reorders candidates above minimum_score; it never
-# brings in weaker articles to fill a category.
-diversity:
-  penalty: 8
-  free_per_group:
-    ai: 2
-    engineering: 2
-
-# Per-source cap. Aggregators send dozens of candidates a day and
-# would otherwise fill every slot; primary sources are not capped.
-source_limits:
-  Hacker News: 3
-  Lobsters: 2
-
-# Combined limit for the aggregators. Each one alone stays under its
-# own limit, but together they could still fill a five-link edition;
-# primary sources get the remaining slots first. Slots no primary
-# source fills go to the next aggregator candidates above the cutoff,
-# still within each source's own limit.
-aggregators:
-  sources:
-    - Hacker News
-    - Lobsters
-  limit: 3
+# Limits per edition, applied to the editor's ranked picks (config/editor.md).
+# They only skip to the next pick; when nothing else is left, a skipped pick
+# comes back, except past `hacker_news_hard_limit`.
+edition:
+  # AI makes more news than everything else together. A story the editor
+  # marks as unmissable may go one over.
+  max_ai: 2
+  # Articles and analysis; the rest of the edition is news.
+  max_reads: 2
+  max_per_source: 2
+  # Stories no other place carried.
+  max_hacker_news_only: 2
+  max_lobsters_only: 1
+  hacker_news_hard_limit: 3
 
 # A candidate that repeats a story delivered in the last N days is
 # skipped, the same way as a repeat inside one edition.
-dedup_lookback_days: 3
+dedup_lookback_days: 5
 
 # Fixed title rules, applied at collection and at selection.
 title_filters:
@@ -72,5 +46,59 @@ title_filters:
     - cunt
   # Drops resurfaced posts tagged with a past year, e.g. "(2004)".
   block_dated_titles: true
-  # "Show HN:" / "Launch HN:" posts allowed per edition.
-  max_launch_posts: 1
+
+# The news desk (app/desk.py): how links become a shortlist of stories
+# for the editor.
+desk:
+  shortlist: 60
+  # Places kept for the best stories of our own feeds, voted or not.
+  own_sources: 25
+  fresh_hours: 26
+  # A story older than that comes back only if it grew this big.
+  late_story_weight: 6
+  # Stories nobody but the aggregator carried. Hacker News publishes more
+  # than everyone else together and would fill the list alone.
+  max_hacker_news_only: 14
+  max_lobsters_only: 5
+  # A page with less text than this has nothing to read (or needs a login).
+  minimum_page_text: 400
+  languages: [en, pt]
+  # Pages a reader cannot open without paying or signing in. They still
+  # count as coverage; the edition links to another site's page.
+  unreadable_domains:
+    - bloomberg.com
+    - reuters.com
+    - wsj.com
+    - ft.com
+    - theinformation.com
+    - nytimes.com
+    - economist.com
+    - businessinsider.com
+    - barrons.com
+    - washingtonpost.com
+    - puck.news
+    - stratechery.com
+    - newyorker.com
+    - theatlantic.com
+    - telegraph.co.uk
+    - thetimes.com
+    - nikkei.com
+    - scmp.com
+    - semafor.com
+    - axios.com
+    - politico.com
+    - x.com
+    - twitter.com
+    - threads.com
+    - threads.net
+    - bsky.app
+    - linkedin.com
+    - facebook.com
+    - instagram.com
+    - youtube.com
+    - youtu.be
+    - reddit.com
+    - news.ycombinator.com
+    - techmeme.com
+    - archive.ph
+    - archive.is

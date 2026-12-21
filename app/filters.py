@@ -1,8 +1,6 @@
 import re
 from datetime import datetime
 
-LAUNCH_PREFIXES = ("show hn:", "launch hn:")
-
 _TRAILING_YEAR = re.compile(r"\((\d{4})\)\s*$")
 
 
@@ -45,7 +43,3 @@ def is_blocked_title(
         return False
 
     return _is_dated(normalized, current_year or datetime.now().year)
-
-
-def is_launch_post(title: str) -> bool:
-    return _normalize(title).startswith(LAUNCH_PREFIXES)

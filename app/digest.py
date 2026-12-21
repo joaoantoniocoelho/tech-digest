@@ -1,4 +1,5 @@
 import argparse
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import yaml
 
 from app.classifier import is_duplicate_story
 from app.db import (
-    get_digest_candidates,
+    get_plan,
     get_recently_delivered,
     init_db,
 )
@@ -24,13 +25,13 @@ from app.email import (
     digest_share_links,
     localized_topic,
 )
-from app.filters import is_blocked_title, is_launch_post
 from app.log import log_event
 from app.notes import note_paragraphs
+from app.share import edition_date
 
 CONFIG_PATH = Path("config/digest.yaml")
-INTERESTS_PATH = Path("config/interests.yaml")
-SOURCES_PATH = Path("config/sources.yaml")
+# The editor's kind for articles and analysis (app/editor.py).
+READ_KIND = "leitura"
 
 
 def load_digest_config() -> dict:
@@ -38,231 +39,112 @@ def load_digest_config() -> dict:
         return yaml.safe_load(file)
 
 
-def load_source_lookbacks() -> dict[str, int]:
-    """Per-source selection window, for sources that publish less than daily."""
-    with SOURCES_PATH.open() as file:
-        sources = yaml.safe_load(file)["sources"]
+def _is_repeat(candidate: dict, known: list[dict]) -> bool:
+    title = " ".join(candidate["title"].split()).casefold()
 
-    lookbacks = {}
+    if any(title == " ".join(article["title"].split()).casefold() for article in known):
+        return True
 
-    for source in sources:
-        if "lookback_hours" not in source:
-            continue
+    if not known:
+        return False
 
-        hours = source["lookback_hours"]
-
-        if isinstance(hours, bool) or not isinstance(hours, int) or hours <= 0:
-            raise ValueError(f"lookback_hours of {source['name']} must be a positive integer")
-
-        lookbacks[source["name"]] = hours
-
-    return lookbacks
+    try:
+        return is_duplicate_story(candidate, known)
+    except Exception as error:
+        # The desk and the editor already compared the stories; this last check
+        # being offline is no reason to send nothing.
+        log_event("duplicate_check", status="error", error=type(error).__name__)
+        return False
 
 
-def load_topic_groups() -> dict:
-    """Map each feature label to its editorial group."""
-    with INTERESTS_PATH.open() as file:
-        features = yaml.safe_load(file)["features"]
-
-    return {
-        feature["label"]: feature["group"] for feature in features.values() if feature.get("group")
-    }
-
-
-def _primary_group(
-    article: dict,
-    topic_groups: dict,
-) -> str | None:
-    # Topics are ordered by score contribution, so the first one
-    # is what the article is mainly about.
-    topics = article.get("topics") or []
-
-    if not topics:
-        return None
-
-    return topic_groups.get(topics[0])
-
-
-def _diversity_score(
-    article: dict,
-    group: str | None,
-    group_counts: dict,
-    diversity: dict,
-) -> float:
-    if group is None:
-        return article["relevance_score"]
-
-    free = diversity.get("free_per_group", {}).get(group, 1)
-    repeats = max(0, group_counts.get(group, 0) - free + 1)
-
-    return article["relevance_score"] - diversity.get("penalty", 0) * repeats
-
-
-def get_processing_source_lookbacks() -> dict[str, int]:
-    """Per-source classification window, with the same margin as the default one."""
-    config = load_digest_config()
-    margin = get_processing_lookback_hours() - int(config["lookback_hours"])
-
-    return {source: hours + max(margin, 0) for source, hours in load_source_lookbacks().items()}
-
-
-def get_processing_lookback_hours() -> int:
-    config = load_digest_config()
-
-    return int(
-        config.get(
-            "processing_lookback_hours",
-            24,
-        )
-    )
-
-
-def build_digest() -> dict:
-    init_db()
-
-    config = load_digest_config()
-
-    lookback_hours = config["lookback_hours"]
-    minimum_score = config["minimum_score"]
-    maximum_articles = config["maximum_articles"]
-
-    minimum_articles = config.get("minimum_articles", 0)
-    fallback_score = min(config.get("fallback_minimum_score", minimum_score), minimum_score)
-
-    candidates = get_digest_candidates(
-        lookback_hours=lookback_hours,
-        minimum_score=fallback_score,
-        source_lookback_hours=load_source_lookbacks(),
-    )
-
-    # Diversity only reorders candidates that already passed
-    # minimum_score; it never pulls in a weaker article.
-    diversity = config.get("diversity") or {}
-    topic_groups = load_topic_groups() if diversity.get("penalty") else {}
-    groups = {id(candidate): _primary_group(candidate, topic_groups) for candidate in candidates}
-    group_counts: dict[str | None, int] = {}
-
-    title_filters = config.get("title_filters") or {}
-    source_limits = config.get("source_limits") or {}
-    aggregators = config.get("aggregators") or {}
-    aggregator_sources = set(aggregators.get("sources") or [])
-    aggregator_limit = aggregators.get("limit")
-    max_launch_posts = title_filters.get("max_launch_posts")
-    dedup_days = config.get("dedup_lookback_days") or 0
-    recently_delivered = get_recently_delivered(dedup_days) if dedup_days else []
-
+def select_edition(
+    finalists: list[dict],
+    maximum_articles: int,
+    limits: dict,
+    is_repeat: Callable[[dict, list[dict]], bool],
+) -> list[dict]:
+    """The edition out of the editor's ranked finalists, limits applied."""
     articles: list[dict] = []
-    skipped_title = 0
-    skipped_semantic = 0
-    skipped_source = 0
-    skipped_launch = 0
-    source_counts: dict[str, int] = {}
-    aggregator_count = 0
-    # Aggregator candidates past their combined limit wait here; they get the
-    # slots primary sources leave empty instead of the edition coming out short.
-    deferred: list[dict] = []
-    overflowing = False
-    aggregator_overflow = 0
-    launch_posts = 0
-    allowed = [
-        candidate
-        for candidate in candidates
-        if not is_blocked_title(candidate["title"], title_filters)
-    ]
-    skipped_blocked = len(candidates) - len(allowed)
-    remaining = [c for c in allowed if c["relevance_score"] >= minimum_score]
-    fallback = [c for c in allowed if c["relevance_score"] < minimum_score]
-    limit = maximum_articles
-    used_fallback = False
+    skipped: list[dict] = []
 
-    while len(articles) < limit:
-        if not remaining and deferred:
-            remaining, deferred, aggregator_limit, overflowing = deferred, [], None, True
-            continue
+    def count(flag: Callable[[dict], bool]) -> int:
+        return sum(bool(flag(article)) for article in articles)
 
-        if not remaining:
-            # Weak day: top up to the floor from below the cutoff, so a
-            # higher cutoff never costs an edition the old one would send.
-            if used_fallback or not fallback or len(articles) >= minimum_articles:
-                break
+    def is_over_limit(article: dict) -> bool:
+        desk = article["desk"]
+        max_ai = limits["max_ai"] + bool(desk.get("must"))
 
-            remaining, limit, used_fallback = fallback, minimum_articles, True
-            continue
-
-        # max() keeps the first of equal scores, preserving the
-        # database order (score, then recency) on ties.
-        candidate = max(
-            remaining,
-            key=lambda article: _diversity_score(
-                article,
-                groups[id(article)],
-                group_counts,
-                diversity,
-            ),
+        return (
+            (bool(desk.get("ai")) and count(lambda a: a["desk"].get("ai")) >= max_ai)
+            or (
+                desk.get("kind") == READ_KIND
+                and count(lambda a: a["desk"].get("kind") == READ_KIND) >= limits["max_reads"]
+            )
+            or count(lambda a: a["source"] == article["source"]) >= limits["max_per_source"]
+            or (
+                bool(desk.get("hacker_news_only"))
+                and count(lambda a: a["desk"].get("hacker_news_only"))
+                >= limits["max_hacker_news_only"]
+            )
+            or (
+                bool(desk.get("lobsters_only"))
+                and count(lambda a: a["desk"].get("lobsters_only")) >= limits["max_lobsters_only"]
+            )
         )
-        remaining.remove(candidate)
 
-        source = candidate.get("source") or ""
-        source_limit = source_limits.get(source)
+    for finalist in finalists:
+        if len(articles) >= maximum_articles:
+            break
 
-        if source_limit is not None and source_counts.get(source, 0) >= source_limit:
-            skipped_source += 1
+        if is_over_limit(finalist):
+            skipped.append(finalist)
+        elif not is_repeat(finalist, articles):
+            articles.append(finalist)
+
+    for finalist in skipped:
+        if len(articles) >= maximum_articles:
+            break
+
+        from_hacker_news = count(lambda a: a["desk"].get("hacker_news_only"))
+
+        if (
+            finalist["desk"].get("hacker_news_only")
+            and from_hacker_news >= limits["hacker_news_hard_limit"]
+        ):
             continue
 
-        is_aggregator = source in aggregator_sources
+        if not is_repeat(finalist, articles):
+            articles.append(finalist)
 
-        if is_aggregator and aggregator_limit is not None and aggregator_count >= aggregator_limit:
-            deferred.append(candidate)
-            continue
+    # The first one names the email: a fact, not an essay nor a question.
+    order = [a for a in finalists if a in articles]
+    news = [a for a in order if a["desk"].get("kind") != READ_KIND]
+    lead = next((a for a in news if "?" not in a["title"]), news[0] if news else None)
 
-        is_launch = is_launch_post(candidate["title"])
+    return [lead, *(a for a in order if a is not lead)] if lead else order
 
-        if is_launch and max_launch_posts is not None and launch_posts >= max_launch_posts:
-            skipped_launch += 1
-            continue
 
-        title = " ".join(candidate["title"].split()).casefold()
-
-        if any(title == " ".join(article["title"].split()).casefold() for article in articles):
-            skipped_title += 1
-            continue
-
-        known_stories = articles + recently_delivered
-
-        if known_stories and is_duplicate_story(candidate, known_stories):
-            skipped_semantic += 1
-            continue
-
-        articles.append(candidate)
-        source_counts[source] = source_counts.get(source, 0) + 1
-        aggregator_overflow += overflowing and is_aggregator
-        aggregator_count += is_aggregator
-        launch_posts += is_launch
-
-        group = groups[id(candidate)]
-
-        if group is not None:
-            group_counts[group] = group_counts.get(group, 0) + 1
-
+def build_digest(day: str | None = None) -> dict:
+    init_db()
+    config = load_digest_config()
+    finalists = get_plan(day or edition_date(datetime.now().astimezone()))
+    recently_delivered = get_recently_delivered(config["dedup_lookback_days"])
+    articles = select_edition(
+        finalists,
+        config["maximum_articles"],
+        config["edition"],
+        lambda candidate, chosen: _is_repeat(candidate, chosen + recently_delivered),
+    )
     log_event(
         "digest_build",
-        candidates=len(candidates),
+        candidates=len(finalists),
         selected=len(articles),
-        skipped_title=skipped_title,
-        skipped_semantic=skipped_semantic,
-        skipped_blocked=skipped_blocked,
-        skipped_source=skipped_source,
-        skipped_launch=skipped_launch,
-        aggregator_overflow=aggregator_overflow,
-        below_cutoff=sum(article["relevance_score"] < minimum_score for article in articles),
-        groups=",".join(f"{group}:{count}" for group, count in sorted(group_counts.items())),
+        ai=sum(bool(a["desk"].get("ai")) for a in articles),
+        reads=sum(a["desk"].get("kind") == READ_KIND for a in articles),
+        hacker_news_only=sum(bool(a["desk"].get("hacker_news_only")) for a in articles),
     )
 
-    return {
-        "lookback_hours": lookback_hours,
-        "minimum_score": minimum_score,
-        "articles": articles,
-    }
+    return {"lookback_hours": config["lookback_hours"], "articles": articles}
 
 
 def render_text_digest(
@@ -276,13 +158,13 @@ def render_text_digest(
     lookback_hours = digest["lookback_hours"]
 
     lines = [
-        "João Coelho Tech Digest",
+        "Tech Digest",
         f"seleção das últimas {lookback_hours} horas",
         "",
     ]
 
     if not articles:
-        lines.append("nenhum artigo atingiu a pontuação mínima.")
+        lines.append("nenhum artigo nesta edição.")
         if unsubscribe_url:
             lines.append("")
             lines.append(f"Cancelar inscrição: {unsubscribe_url}")

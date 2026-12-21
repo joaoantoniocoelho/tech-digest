@@ -15,12 +15,14 @@ import yaml
 
 from app import db
 from app.db import (
-    get_articles_for_daily_processing,
-    get_digest_candidates,
+    get_desk_articles,
+    get_plan,
     init_db,
     record_processing_error,
     save_classification,
+    save_plan,
 )
+from app.process_daily import process_daily
 from app.processor import (
     MAX_PROCESSING_ATTEMPTS,
     _get_fallback_content,
@@ -67,6 +69,7 @@ class DailyProcessingTestCase(unittest.TestCase):
         feed_excerpt=None,
         relevance_score=None,
         delivered_at=None,
+        signals=None,
     ):
         self._url_counter += 1
         url = f"https://example.com/article-{self._url_counter}"
@@ -88,9 +91,10 @@ class DailyProcessingTestCase(unittest.TestCase):
                     processing_attempts,
                     feed_excerpt,
                     relevance_score,
-                    delivered_at
+                    delivered_at,
+                    signals
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     source,
@@ -104,6 +108,7 @@ class DailyProcessingTestCase(unittest.TestCase):
                     feed_excerpt,
                     relevance_score,
                     delivered_at,
+                    json.dumps(signals) if signals else None,
                 ),
             )
 
@@ -124,7 +129,7 @@ class DailyProcessingTestCase(unittest.TestCase):
             published_at=_hours_ago(2),
         )
 
-        eligible = get_articles_for_daily_processing(
+        eligible = get_desk_articles(
             lookback_hours=24,
         )
 
@@ -140,7 +145,7 @@ class DailyProcessingTestCase(unittest.TestCase):
             discovered_at=_hours_ago(1),
         )
 
-        eligible = get_articles_for_daily_processing(
+        eligible = get_desk_articles(
             lookback_hours=24,
         )
 
@@ -158,7 +163,7 @@ class DailyProcessingTestCase(unittest.TestCase):
             discovered_at=_hours_ago(48),
         )
 
-        eligible = get_articles_for_daily_processing(
+        eligible = get_desk_articles(
             lookback_hours=24,
         )
 
@@ -174,7 +179,7 @@ class DailyProcessingTestCase(unittest.TestCase):
             discovered_at=_hours_ago(1),
         )
 
-        eligible = get_articles_for_daily_processing(
+        eligible = get_desk_articles(
             lookback_hours=28,
         )
 
@@ -190,7 +195,7 @@ class DailyProcessingTestCase(unittest.TestCase):
             for index in range(25)
         ]
 
-        eligible = get_articles_for_daily_processing(
+        eligible = get_desk_articles(
             lookback_hours=24,
         )
 
@@ -200,115 +205,72 @@ class DailyProcessingTestCase(unittest.TestCase):
             {item["id"] for item in inserted},
         )
 
-    def test_in_flight_retry_remains_eligible_outside_window(self):
-        retry = self._insert(
-            title="Retry me",
-            published_at=_hours_ago(48),
-            processing_attempts=1,
-        )
-        self._insert(
-            title="Never attempted historical",
-            published_at=_hours_ago(48),
-            processing_attempts=0,
+    def test_votes_keep_an_older_link_on_the_desk(self):
+        voted = self._insert(title="Growing", published_at=_hours_ago(60), signals={"hn_points": 9})
+        self._insert(title="Too old", published_at=_hours_ago(120), signals={"hn_points": 900})
+
+        eligible = get_desk_articles(lookback_hours=24)
+
+        self.assertEqual([item["id"] for item in eligible], [voted["id"]])
+        self.assertEqual(eligible[0]["signals"], {"hn_points": 9})
+
+    def test_failed_and_delivered_articles_are_excluded(self):
+        self._insert(published_at=_hours_ago(2), delivered_at=_hours_ago(1))
+        self._insert(published_at=_hours_ago(2), failed_at=_hours_ago(1), processing_attempts=3)
+
+        self.assertEqual(get_desk_articles(lookback_hours=24), [])
+
+    def test_a_classified_article_that_did_not_go_out_may_still_go(self):
+        article = self._insert(
+            published_at=_hours_ago(2), processed_at=_hours_ago(1), relevance_score=20
         )
 
-        eligible = get_articles_for_daily_processing(
-            lookback_hours=24,
-        )
+        eligible = get_desk_articles(lookback_hours=24)
 
-        self.assertEqual(
-            [item["id"] for item in eligible],
-            [retry["id"]],
-        )
-
-    def test_failed_and_processed_articles_are_excluded(self):
-        self._insert(
-            title="Already classified",
-            published_at=_hours_ago(2),
-            processed_at=_hours_ago(1),
-            relevance_score=80,
-        )
-        self._insert(
-            title="Permanently failed",
-            published_at=_hours_ago(2),
-            failed_at=_hours_ago(1),
-            processing_attempts=3,
-        )
-
-        eligible = get_articles_for_daily_processing(
-            lookback_hours=24,
-        )
-
-        self.assertEqual(eligible, [])
+        self.assertEqual([item["id"] for item in eligible], [article["id"]])
 
     def test_slow_source_stays_eligible_for_its_own_window(self):
         blog = self._insert(source="Julia Evans", title="Blog post", published_at=_hours_ago(60))
         self._insert(source="Hacker News", title="Old HN item", published_at=_hours_ago(60))
         self._insert(source="Julia Evans", title="Older post", published_at=_hours_ago(90))
 
-        eligible = get_articles_for_daily_processing(
+        eligible = get_desk_articles(
             lookback_hours=28,
             source_lookback_hours={"Julia Evans": 76},
         )
 
         self.assertEqual([item["id"] for item in eligible], [blog["id"]])
 
-    def test_slow_source_candidate_uses_its_own_window(self):
-        blog = self._insert(
-            source="Julia Evans",
-            title="Two-day-old post",
-            published_at=_hours_ago(48),
-            processed_at=_hours_ago(1),
-            relevance_score=80,
-        )
-        self._insert(
-            source="Hacker News",
-            title="Two-day-old HN item",
-            published_at=_hours_ago(48),
-            processed_at=_hours_ago(1),
-            relevance_score=90,
-        )
+    def _pick(self, article, kind="noticia"):
+        return {**article, "desk": {"kind": kind}}
 
-        candidates = get_digest_candidates(
-            lookback_hours=24,
-            minimum_score=60,
-            source_lookback_hours={"Julia Evans": 72},
-        )
+    def test_plan_keeps_the_editors_order_for_its_day_only(self):
+        first, second = self._insert(title="First"), self._insert(title="Second")
 
-        self.assertEqual([item["id"] for item in candidates], [blog["id"]])
+        save_plan("2026-12-21", [self._pick(second), self._pick(first, "leitura")])
 
-    def test_digest_still_uses_publication_window(self):
-        recent = self._insert(
-            title="Recent classified",
-            published_at=_hours_ago(3),
-            processed_at=_hours_ago(1),
-            relevance_score=80,
-        )
-        self._insert(
-            title="Old classified",
-            published_at=_hours_ago(48),
-            discovered_at=_hours_ago(1),
-            processed_at=_hours_ago(1),
-            relevance_score=90,
-        )
-        self._insert(
-            title="Already delivered",
-            published_at=_hours_ago(2),
-            processed_at=_hours_ago(1),
-            relevance_score=95,
-            delivered_at=_hours_ago(1),
-        )
+        self.assertEqual([a["id"] for a in get_plan("2026-12-21")], [second["id"], first["id"]])
+        self.assertEqual(get_plan("2026-12-21")[1]["desk"]["kind"], "leitura")
+        self.assertEqual(get_plan("2026-12-22"), [])
 
-        candidates = get_digest_candidates(
-            lookback_hours=24,
-            minimum_score=60,
-            maximum_articles=8,
-        )
+    def test_a_new_plan_replaces_the_old_one(self):
+        first, second = self._insert(title="First"), self._insert(title="Second")
 
-        self.assertEqual(
-            [item["id"] for item in candidates],
-            [recent["id"]],
-        )
+        save_plan("2026-12-21", [self._pick(first)])
+        save_plan("2026-12-21", [self._pick(second)])
+
+        self.assertEqual([a["id"] for a in get_plan("2026-12-21")], [second["id"]])
+
+    def test_delivered_articles_leave_the_plan_and_keep_the_sent_order(self):
+        first, second = self._insert(title="First"), self._insert(title="Second")
+        save_plan("2026-12-21", [self._pick(first), self._pick(second)])
+
+        db.mark_articles_delivered([second["id"], first["id"]])
+        save_plan("2026-12-22", [])
+
+        self.assertEqual(get_plan("2026-12-21"), [])
+        edition = db.get_latest_edition()
+        self.assertEqual([a["title"] for a in edition["articles"]], ["Second", "First"])
 
 
 class ProcessorSafeguardTestCase(unittest.TestCase):
@@ -355,6 +317,7 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
             "title": "Test Title",
             "url": "https://example.com/article",
             "feed_excerpt": None,
+            "text": None,
         }
 
     def tearDown(self):
@@ -394,13 +357,11 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
                 self.assertEqual(_get_fallback_content(self.article), expected)
 
     @patch("app.processor.classify_article")
-    @patch("app.processor.fetch_article_content")
-    def test_successful_classification_is_not_reselected(
+    def test_page_text_is_what_gets_classified(
         self,
-        fetch_article_content,
         classify_article,
     ):
-        fetch_article_content.return_value = "x" * 300
+        self.article["text"] = "x" * 300
         self.article["feed_excerpt"] = "RSS summary " * 12
         classify_article.return_value = {
             "feature_strengths": self._load_zero_features(),
@@ -415,10 +376,6 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
         self.assertEqual(summary["failed"], 0)
         self.assertIsNotNone(self._row()["processed_at"])
 
-        eligible = get_articles_for_daily_processing(
-            lookback_hours=24,
-        )
-        self.assertEqual(eligible, [])
         classify_article.assert_called_once()
         self.assertEqual(
             classify_article.call_args.kwargs["content"],
@@ -430,10 +387,8 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
         )
 
     @patch("app.processor.classify_article")
-    @patch("app.processor.fetch_article_content")
-    def test_rss_excerpt_is_used_when_extraction_fails(
+    def test_rss_excerpt_is_used_without_page_text(
         self,
-        fetch_article_content,
         classify_article,
     ):
         excerpt = (
@@ -443,7 +398,7 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
         )
         self.assertEqual(len(excerpt), 133)
         self.article["feed_excerpt"] = excerpt
-        fetch_article_content.return_value = None
+        self.article["text"] = None
         classify_article.return_value = {
             "feature_strengths": self._load_zero_features(),
             "importance": 1,
@@ -468,10 +423,8 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
         self.assertNotIn(excerpt, row_values)
 
     @patch("app.processor.classify_article")
-    @patch("app.processor.fetch_article_content", return_value=None)
-    def test_100_character_excerpt_is_used_when_extraction_fails(
+    def test_100_character_excerpt_is_used_without_page_text(
         self,
-        fetch_article_content,
         classify_article,
     ):
         excerpt = "x" * 100
@@ -487,90 +440,14 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
 
         self.assertEqual(summary, {"processed": 1, "failed": 0})
         self.assertEqual(classify_article.call_args.kwargs["content"], excerpt)
-        fetch_article_content.assert_called_once_with(self.article["url"])
 
     @patch("app.processor.classify_article")
-    @patch("app.processor.fetch_article_content")
-    def test_old_article_does_not_call_classifier(
+    def test_nothing_to_read_uses_metadata_only_classification(
         self,
-        fetch_article_content,
         classify_article,
     ):
-        with db.get_connection() as connection:
-            connection.execute(
-                """
-                INSERT INTO articles (
-                    source,
-                    title,
-                    url,
-                    published_at,
-                    discovered_at
-                )
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    "Test Source",
-                    "Historical",
-                    "https://example.com/old",
-                    _hours_ago(72),
-                    _hours_ago(1),
-                ),
-            )
-
-            historical_id = connection.execute(
-                "SELECT id FROM articles WHERE url = ?",
-                ("https://example.com/old",),
-            ).fetchone()["id"]
-
-        eligible = get_articles_for_daily_processing(
-            lookback_hours=24,
-        )
-        historical = [article for article in eligible if article["id"] == historical_id]
-
-        self.assertEqual(historical, [])
-
-        summary = process_articles(historical)
-
-        self.assertEqual(summary["processed"], 0)
-        classify_article.assert_not_called()
-        fetch_article_content.assert_not_called()
-
-    @patch("app.processor.classify_article")
-    @patch("app.processor.fetch_article_content")
-    def test_first_extraction_failure_without_excerpt_does_not_classify(
-        self,
-        fetch_article_content,
-        classify_article,
-    ):
-        fetch_article_content.return_value = None
-        self.article["feed_excerpt"] = "x" * 99
-
-        summary = process_articles([self.article])
-
-        self.assertEqual(summary["processed"], 0)
-        self.assertEqual(summary["failed"], 1)
-        classify_article.assert_not_called()
-
-        row = self._row()
-        self.assertEqual(row["processing_attempts"], 1)
-        self.assertIsNone(row["failed_at"])
-        self.assertIsNone(row["processed_at"])
-        self.assertIsNotNone(row["last_processing_error"])
-
-    @patch("app.processor.classify_article")
-    @patch("app.processor.fetch_article_content")
-    def test_previous_failure_uses_metadata_only_classification(
-        self,
-        fetch_article_content,
-        classify_article,
-    ):
-        fetch_article_content.return_value = None
+        self.article["text"] = None
         self.article["feed_excerpt"] = "too short"
-        record_processing_error(
-            article_id=self.article_id,
-            error="Could not extract article content",
-            fail_after_attempts=MAX_PROCESSING_ATTEMPTS,
-        )
         feature_strengths = self._load_zero_features()
         classify_article.return_value = {
             "feature_strengths": feature_strengths,
@@ -595,7 +472,7 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
         self.assertEqual(summary["processed"], 1)
         self.assertEqual(summary["failed"], 0)
         self.assertIn(
-            "Article content unavailable after retry; using title/URL metadata only",
+            "No article text or RSS excerpt; using title/URL metadata only",
             output.getvalue(),
         )
 
@@ -637,7 +514,7 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
         self.assertIsNotNone(row["processed_at"])
         self.assertIsNone(row["last_processing_error"])
         self.assertIsNone(row["failed_at"])
-        self.assertEqual(row["processing_attempts"], 1)
+        self.assertEqual(row["processing_attempts"], 0)
 
         stored_values = [str(value) for value in dict(row).values() if value is not None]
         self.assertTrue(
@@ -647,19 +524,12 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
             all("Do not infer unsupported details" not in value for value in stored_values)
         )
 
-        eligible = get_articles_for_daily_processing(
-            lookback_hours=24,
-        )
-        self.assertEqual(eligible, [])
-
     @patch("app.processor.classify_article")
-    @patch("app.processor.fetch_article_content")
     def test_marks_failed_after_max_classification_attempts(
         self,
-        fetch_article_content,
         classify_article,
     ):
-        fetch_article_content.return_value = "x" * 300
+        self.article["text"] = "x" * 300
         classify_article.side_effect = RuntimeError("TypeSafe down")
 
         for _ in range(MAX_PROCESSING_ATTEMPTS):
@@ -672,7 +542,7 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
         )
         self.assertIsNotNone(row["failed_at"])
 
-        eligible = get_articles_for_daily_processing(
+        eligible = get_desk_articles(
             lookback_hours=24,
         )
         self.assertEqual(eligible, [])
@@ -699,13 +569,11 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
         self.assertIsNone(row["last_processing_error"])
 
     @patch("app.processor.classify_article")
-    @patch("app.processor.fetch_article_content")
     def test_classifier_exception_increments_attempts(
         self,
-        fetch_article_content,
         classify_article,
     ):
-        fetch_article_content.return_value = "x" * 300
+        self.article["text"] = "x" * 300
         classify_article.side_effect = RuntimeError("TypeSafe down")
 
         summary = process_articles([self.article])
@@ -723,13 +591,11 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
         )
 
     @patch("app.processor.classify_article")
-    @patch("app.processor.fetch_article_content")
     def test_save_classification_does_not_persist_content(
         self,
-        fetch_article_content,
         classify_article,
     ):
-        fetch_article_content.return_value = "secret article body " * 20
+        self.article["text"] = "secret article body " * 20
         classify_article.return_value = {
             "feature_strengths": self._load_zero_features(),
             "importance": 1,
@@ -754,6 +620,32 @@ class ProcessorSafeguardTestCase(unittest.TestCase):
         self.assertNotIn("probabilities", columns)
         self.assertNotIn("confidence", columns)
         self.assertNotIn("raw_jev", columns)
+
+
+class ProcessDailyTestCase(unittest.TestCase):
+    def test_labels_only_the_planned_articles_still_without_a_label(self):
+        plan = [
+            {"id": 1, "processed_at": None},
+            {"id": 2, "processed_at": "2026-12-20 10:00:00"},
+            {"id": 3, "processed_at": None},
+        ]
+        chosen = [{"id": 1, "text": "page one"}, {"id": 2, "text": "page two"}]
+
+        with (
+            patch("app.process_daily.init_db"),
+            patch("app.process_daily.plan_edition", return_value=chosen),
+            patch("app.process_daily.get_plan", return_value=plan),
+            patch(
+                "app.process_daily.process_articles", return_value={"processed": 2, "failed": 0}
+            ) as label,
+            redirect_stdout(StringIO()),
+        ):
+            summary = process_daily()
+
+        self.assertEqual(
+            [(a["id"], a["text"]) for a in label.call_args.args[0]], [(1, "page one"), (3, None)]
+        )
+        self.assertEqual(summary["eligible"], 2)
 
 
 class CollectionEntryPointTestCase(unittest.TestCase):

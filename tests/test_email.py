@@ -15,6 +15,7 @@ from app.digest import render_text_digest
 from app.email import (
     _TOPICS,
     DEFAULT_FROM,
+    digest_preheader,
     digest_subject,
     render_html_digest,
     send_email,
@@ -121,7 +122,7 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
 
         for label in (
             ">compartilhe esta edição</p>",
-            "conhece alguém que vai gostar dessas leituras? encaminhe este e-mail.",
+            "conhece alguém que ia gostar de saber disso? encaminhe este e-mail.",
             ">link da edição</a>",
             ">linkedin</a>",
             ">site</a>",
@@ -166,48 +167,48 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
     def test_subject_without_articles_uses_send_date(self):
         self.assertEqual(
             digest_subject(SENT_AT),
-            "João Coelho Tech Digest — 22 de setembro de 2026",
+            "Tech Digest, 22 de setembro de 2026",
         )
         self.assertEqual(
             digest_subject(SENT_AT, [{"title": "  "}]),
-            "João Coelho Tech Digest — 22 de setembro de 2026",
+            "Tech Digest, 22 de setembro de 2026",
         )
 
-    def test_subject_leads_with_the_featured_story(self):
-        def stories(count):
-            return [{"title": "Taking over US Treasury subdomains for $3"}] + [
-                {"title": f"Other {index}"} for index in range(count - 1)
-            ]
+    def test_subject_is_the_news_itself(self):
+        lead = {"title": "Taking over US Treasury subdomains for $3"}
 
-        self.assertEqual(
-            digest_subject(SENT_AT, stories(1)),
-            "leitura de hoje: Taking over US Treasury subdomains for $3",
-        )
-        self.assertEqual(
-            digest_subject(SENT_AT, stories(2)),
-            "destaque: Taking over US Treasury subdomains for $3 + 1 leitura",
-        )
-        self.assertEqual(
-            digest_subject(SENT_AT, stories(5)),
-            "destaque: Taking over US Treasury subdomains for $3 + 4 leituras",
-        )
+        for others in ([], [{"title": "Other"}], [{"title": "Other"}] * 4):
+            self.assertEqual(digest_subject(SENT_AT, [lead, *others]), lead["title"])
+
+    def test_subject_uses_the_translated_title(self):
+        story = {"title": "Azure is down", "title_pt_br": "Azure está fora do ar"}
+
+        self.assertEqual(digest_subject(SENT_AT, [story]), "Azure está fora do ar")
 
     def test_subject_shortens_a_long_title_on_a_word(self):
-        title = "We promoted developers into architects without informing them, and it went badly"
+        title = "We promoted developers into architects without informing them, " + "again " * 10
 
-        subject = digest_subject(SENT_AT, [{"title": title}, {"title": "Other"}])
+        subject = digest_subject(SENT_AT, [{"title": title}])
 
-        self.assertEqual(
-            subject,
-            "destaque: We promoted developers into architects without "
-            "informing them, and… + 1 leitura",
-        )
-        self.assertLessEqual(len(subject.removeprefix("destaque: ").split(" + ")[0]), 70)
+        self.assertLessEqual(len(subject), 90)
+        self.assertTrue(subject.endswith("again…"))
 
     def test_subject_shortens_a_title_without_spaces(self):
-        subject = digest_subject(SENT_AT, [{"title": "x" * 100}])
+        self.assertEqual(digest_subject(SENT_AT, [{"title": "x" * 100}]), "x" * 89 + "…")
 
-        self.assertEqual(subject, "leitura de hoje: " + "x" * 69 + "…")
+    def test_preheader_tells_what_else_is_inside(self):
+        stories = [{"title": "Lead"}, {"title": "Two"}, {"title": "Three", "title_pt_br": "Três"}]
+
+        self.assertEqual(digest_preheader(stories), "E mais: Two · Três")
+        self.assertEqual(digest_preheader(stories[:1]), "")
+        html = render_html_digest(
+            digest={
+                "lookback_hours": 24,
+                "articles": [{**_digest()["articles"][0], **s} for s in stories],
+            },
+            sent_at=SENT_AT,
+        )
+        self.assertIn(">E mais: Two · Três&#847;", html)
 
     def test_first_story_is_featured_when_there_are_several(self):
         digest = _digest()
@@ -260,8 +261,8 @@ class ShareDigestTestCase(unittest.TestCase):
         self.assertIn(f'href="{edition}?ref=share"', html)
         self.assertIn(
             'href="https://x.com/intent/post?text=Tech+Digest%2C+'
-            "22+de+setembro+de+2026%3A+leituras+sobre+engenharia"
-            "+de+software+e+IA.&amp;url=https%3A%2F%2Fdigest.joaoac.com"
+            "22+de+setembro+de+2026%3A+o+que+aconteceu+de+importante"
+            "+no+mundo+da+tecnologia.&amp;url=https%3A%2F%2Fdigest.joaoac.com"
             '%2Fdigest%2F2026-09-22%3Fref%3Dx"',
             html,
         )
@@ -299,7 +300,7 @@ class ShareDigestTestCase(unittest.TestCase):
 
         self.assertIn(
             "compartilhe esta edição\n"
-            "conhece alguém que vai gostar dessas leituras? encaminhe este e-mail.\n"
+            "conhece alguém que ia gostar de saber disso? encaminhe este e-mail.\n"
             "link da edição: "
             "https://digest.joaoac.com/digest/2026-09-22?ref=share\n"
             "X: https://x.com/intent/post?text=Tech+Digest",
@@ -547,6 +548,9 @@ class SendDailyDigestTestCase(unittest.TestCase):
         patcher = patch("app.send_digest.get_pending_note", return_value=None)
         patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = patch("app.send_digest._ensure_plan")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _article(self):
         return {
@@ -604,7 +608,7 @@ class SendDailyDigestTestCase(unittest.TestCase):
         send_email_mock.assert_called_once()
         kwargs = send_email_mock.call_args.kwargs
         self.assertEqual(kwargs["to"], ["reader@example.com"])
-        self.assertEqual(kwargs["subject"], "leitura de hoje: Example")
+        self.assertEqual(kwargs["subject"], "Example")
         self.assertIn("Example", kwargs["html_body"])
         self.assertIn("joão coelho", kwargs["html_body"])
         self.assertIn(

@@ -166,6 +166,7 @@ class TranslationTest(unittest.TestCase):
             )
         )
         self.enterContext(patch.object(send_digest, "revalidate_published_edition"))
+        self.enterContext(patch.object(send_digest, "_ensure_plan"))
         sender = self.enterContext(
             patch.object(send_digest, "send_email", return_value={"id": "fake"})
         )

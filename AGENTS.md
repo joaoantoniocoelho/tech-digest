@@ -1,7 +1,7 @@
 # AGENTS.md
 
 ## Projeto
-Tech Digest: pipeline self-hosted que coleta artigos de tecnologia (RSS/Atom), classifica com TypeSafe Jev (`typesafe-sdk`), ranqueia de forma determinística contra `config/interests.yaml`, deduplica e envia um digest diário por email (Resend). Também serve o site público (digest.joaoac.com) e a API de inscrição. Em produção em uma VPS (Docker Compose: um processo `app` com API e agendador, SQLite em `./data`, exposto por Cloudflare Tunnel).
+Tech Digest: pipeline self-hosted que coleta notícias de tecnologia (RSS/Atom, Hacker News, Lobsters, Techmeme), junta os links em histórias, deixa um editor de IA (Workers AI, guia em `config/editor.md`) escolher as cinco do dia, rotula as escolhidas com TypeSafe Jev (`typesafe-sdk`) e envia um digest diário por email (Resend). Também serve o site público (digest.joaoac.com) e a API de inscrição. Em produção em uma VPS (Docker Compose: um processo `app` com API e agendador, SQLite em `./data`, exposto por Cloudflare Tunnel).
 
 ## Stack e comandos
 Python 3.12, stdlib-first (`http.server`, `sqlite3`, `unittest`), deps em `requirements.txt` (pip + `.venv`); ferramentas de dev em `requirements-dev.txt`.
@@ -11,9 +11,10 @@ Python 3.12, stdlib-first (`http.server`, `sqlite3`, `unittest`), deps em `requi
 - Verificação completa: `scripts/check` (usa `.venv/bin` automaticamente)
 
 ## Como o Digest funciona
-- **Coleta** (`app.main`, a cada 4h e 06:45): lê os feeds de `config/sources.yaml` e grava só metadados novos.
-- **Classificação** (`app.process_daily`, 06:50): busca o texto, classifica com Jev, pontua de forma determinística (`app/scoring.py`). O texto não é guardado; as respostas do classificador (`importance`, `feature_strengths`) são, para recalcular notas offline com `app.rescore`.
-- **Envio** (`app.send_digest`, 07:00): `build_digest()` escolhe até 5 artigos acima da nota mínima (70; em dia fraco completa até 3 a partir de 60), o primeiro é o destaque e dá o assunto do email, respeitando as regras editoriais de `config/digest.yaml` (limite por fonte, filtros de título, sem repetir história dos últimos 3 dias); um email por assinante via Resend; no primeiro envio aceito, os artigos viram `delivered_at` (isso é a "edição" pública do dia) e o site é revalidado. Sem artigos, não há email.
+- **Coleta** (`app.main`, a cada 4h e 06:45): lê os feeds de `config/sources.yaml` e o que Hacker News, Lobsters e Techmeme estão destacando (`app/signals.py`); grava só metadados e sinais. Agregador é sinal, nunca a fonte mostrada ao leitor.
+- **Escolha** (`app.process_daily`, 06:50): `app/desk.py` agrupa links em histórias e pesa cada uma; `app/newsroom.py` pede ao editor (`app/editor.py`) as finalistas, abre as páginas e pede a ordem final; o plano do dia fica em `articles.desk` e `desk_rank`. O Jev rotula só as finalistas. Se o editor cair, vale a ordem por peso. Detalhes e regras em `docs/curation.md`.
+- **Envio** (`app.send_digest`, 07:00): `build_digest()` pega o plano na ordem do editor e aplica os limites de `config/digest.yaml` (IA, leituras, site, Hacker News, sem repetir história dos últimos 5 dias), até 5 links; o título do primeiro é o assunto do email; um email por assinante via Resend; no primeiro envio aceito, os artigos viram `delivered_at` (isso é a "edição" pública do dia) e o site é revalidado. Sem artigos, não há email.
+- **Mudar o que entra na edição:** comece por `config/editor.md` (critério) e `config/sources.yaml` (fontes). Código só para o que nunca pode depender do modelo.
 - **Nota autoral** (`app.notes`, opcional): texto escrito pelo autor que abre uma edição. Só entra se estiver `approved`; sai uma única vez. O `url` é opcional (comentário curto sem post). Fluxo em `docs/editorial.md`.
 - **Agendador** (`app/scheduler.py`): roda dentro do processo da API, horário de Brasília; cada slot roda uma vez (`job_runs`) e um job por vez (`pipeline_lock`).
 - **Site:** `digest.joaoac.com` fica no repo `joaoac.com` (pasta `digest/`) e consome `POST /subscribe`, `GET /digests`, `GET /digests/<data>` e `/unsubscribe/<token>` desta API.
@@ -25,15 +26,15 @@ Leia `docs/production.md` antes de qualquer ação em produção. Resumo:
 - Deploy é automático a cada push na `master` com `check` verde; manualmente, `scripts/deploy` no checkout de produção.
 - **Nunca sem pedido explícito de uma pessoa:** rodar `app.send_digest` (envia email real para todos), aprovar uma nota, editar `data/digest.db`, apagar backups, mexer em `.env`.
 - **Notas autorais:** o agent salva o texto que recebeu do autor, sem escrever, resumir nem traduzir. Salvar é `save`; `approve` só quando o autor mandar.
-- Sem artigos no dia (`reason=no_articles`) é comportamento normal, não incidente.
+- Sem artigos no dia (`reason=no_articles`) deixou de ser normal: olhe `event=newsroom` e `event=collect_signals` no log.
 
 ## Estrutura
-- `app/`: módulos planos por responsabilidade (`rss`, `content`, `classifier`, `scoring`, `digest`, `email`, `subscribers`, `server`, `scheduler`...). Entry points rodam com `python -m app.<modulo>`.
+- `app/`: módulos planos por responsabilidade (`rss`, `signals`, `desk`, `editor`, `newsroom`, `content`, `classifier`, `scoring`, `digest`, `email`, `subscribers`, `server`, `scheduler`...). Entry points rodam com `python -m app.<modulo>`.
 - `app/db.py`: todo o acesso ao SQLite e o schema (`init_db`, migrações incrementais por coluna). Mudança aqui exige registro em `.harness/allow-schema`.
-- `config/*.yaml`: fontes, interesses e configuração do digest.
+- `config/`: guia do editor (`editor.md`), fontes, interesses (rótulos) e limites do digest.
 - `tests/test_<modulo>.py`: um arquivo por módulo.
 - `typings/`: stubs locais para libs sem tipos (ex: `feedparser`). Prefira stub a `ignore_missing_imports`.
-- `docs/`: arquitetura, operações, produção (`production.md`), fluxo editorial (`editorial.md`), scoring e roadmap; mantenha atualizados quando o comportamento mudar.
+- `docs/`: arquitetura, operações, produção (`production.md`), curadoria (`curation.md`), notas autorais (`editorial.md`), scoring e roadmap; mantenha atualizados quando o comportamento mudar.
 - `compose.prod.yaml`, `scripts/deploy`, `scripts/prod`: produção na VPS. `compose.yaml` é só para desenvolvimento local.
 
 ## Convenções deste repo

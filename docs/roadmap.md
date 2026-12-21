@@ -10,8 +10,10 @@ Implemented:
 - SQLite persistence
 - deduplication
 - Docker execution without a local LLM sidecar
-- periodic collection without classification
-- daily sequential classification of all recent articles
+- periodic collection from feeds, Hacker News, Lobsters and Techmeme
+- links grouped into stories, weighted by outside evidence
+- daily choice by an AI editor with a written guide, with a fallback by weight
+- classification of the chosen links only
 - HTTP article fetching
 - content extraction with RSS excerpt fallback
 - TypeSafe Jev classification (`typesafe-sdk`, model pin `jev-1.13.0`)
@@ -20,22 +22,24 @@ Implemented:
 - structured Why of at most 3 positive feature labels
 - debug classification CLI
 - deterministic relevance scoring
-- ranked digest over a publication-time window (score threshold + article cap)
-- per-source cap, fixed title rules, and story deduplication across the last 3 days
-- five-article edition with a featured pick, a daily floor, and a subject line led by the pick
-- stored classifier answers and offline rescoring (`app.rescore`)
+- limits per edition (AI, essays, site, Hacker News), fixed title rules, and no repeated story for 5 days
+- five-link edition whose first headline is the email subject
 - Email delivery through Resend after a successful send
 
 ## Next: Daily Use and Calibration
 
-The next work is operational rather than architectural:
+Get the one edition we have right before adding others:
 
-- watch a few days of real digests;
-- inspect raw vs discrete Jev scores with `python -m app.debug_classification`;
-- give importance real weight in the score, calibrated with `app.rescore` after a week of stored answers;
-- tune feature weights, include/exclude rules, and the relevance threshold;
-- add or remove sources based on actual usefulness;
-- notice repeated stories across publications.
+- read each morning's edition against what happened that day, and correct `config/editor.md`;
+- add or remove sources based on what actually gets picked;
+- watch `event=newsroom` for days with a fallback or many closed pages.
+
+## Backlog
+
+Decided on 2026-12-21, to start only when the daily edition is good:
+
+- **Different editions.** Formats beyond the daily one (for example a weekly best-of, or a reading edition on weekends).
+- **Click measurement.** Nothing measures opens or clicks per link today. It is what would tell which picks readers care about, and calibrate the editor.
 
 Production is one container on a VPS: the HTTP API and scheduler share one SQLite file on the host's disk. Classification remains a sequential TypeSafe API call per article.
 
@@ -64,8 +68,7 @@ Potential improvements:
 - explicit thumbs-up/down;
 - changing feature weights over time;
 - topic diversity;
-- source quality signals;
-- click measurement per link, to calibrate ranking from what readers open.
+- source quality signals.
 
 These should only be added after the basic digest proves useful in daily use.
 

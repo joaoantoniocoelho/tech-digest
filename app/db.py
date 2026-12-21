@@ -10,6 +10,8 @@ from datetime import (
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+from app.signals import merge_signals
+
 
 def _resolve_db_path() -> Path:
     configured = os.getenv(
@@ -24,6 +26,9 @@ def _resolve_db_path() -> Path:
 
 
 DB_PATH = _resolve_db_path()
+
+# Older than this, a link is not news even if votes keep arriving.
+DESK_DAYS = 4
 
 SUBSCRIBER_ATTRIBUTION_COLUMNS = (
     "acquisition_source",
@@ -112,6 +117,11 @@ def init_db():
             "delivered_at": "ALTER TABLE articles ADD COLUMN delivered_at TEXT",
             "importance": "ALTER TABLE articles ADD COLUMN importance INTEGER",
             "feature_strengths": "ALTER TABLE articles ADD COLUMN feature_strengths TEXT",
+            # What the places we watch said about the link (app/signals.py).
+            "signals": "ALTER TABLE articles ADD COLUMN signals TEXT",
+            # The editor's pick for one edition: its day, kind and place in line.
+            "desk": "ALTER TABLE articles ADD COLUMN desk TEXT",
+            "desk_rank": "ALTER TABLE articles ADD COLUMN desk_rank INTEGER",
         }
 
         for column, migration in migrations.items():
@@ -241,7 +251,37 @@ def save_article(article: dict) -> bool:
                 ),
             )
 
+        if article.get("signals") or not is_new:
+            _merge_article_signals(connection, article, is_new)
+
         return is_new
+
+
+def _merge_article_signals(connection: sqlite3.Connection, article: dict, is_new: bool) -> None:
+    row = connection.execute(
+        "SELECT signals, title FROM articles WHERE url = ?", (article["url"],)
+    ).fetchone()
+    known = _json_object(row["signals"])
+    new = article.get("signals") or {}
+    # A borrowed headline gives way to the first real title that shows up.
+    renamed = known.get("borrowed_title") and not new.get("borrowed_title")
+    connection.execute(
+        "UPDATE articles SET signals = ?, title = ? WHERE url = ?",
+        (
+            json.dumps(new if is_new else merge_signals(known, new)),
+            article["title"] if renamed else row["title"],
+            article["url"],
+        ),
+    )
+
+
+def _json_object(value: str | None) -> dict:
+    try:
+        loaded = json.loads(value or "{}")
+    except json.JSONDecodeError:
+        return {}
+
+    return loaded if isinstance(loaded, dict) else {}
 
 
 def _parse_article_datetime(
@@ -291,44 +331,40 @@ def article_datetime(
     return _parse_article_datetime(published_at) or _parse_article_datetime(discovered_at)
 
 
-def get_articles_for_daily_processing(
+def get_desk_articles(
     lookback_hours: int,
     source_lookback_hours: dict[str, int] | None = None,
-):
-    now = datetime.now(timezone.utc)
+    now: datetime | None = None,
+) -> list[dict]:
+    """Everything collected that may still become news today."""
+    now = now or datetime.now(timezone.utc)
 
     with get_connection() as connection:
         rows = connection.execute(
             """
-            SELECT
-                id,
-                source,
-                title,
-                url,
-                published_at,
-                discovered_at,
-                feed_excerpt,
-                processing_attempts
+            SELECT id, source, title, url, published_at, discovered_at, feed_excerpt, signals
             FROM articles
-            WHERE processed_at IS NULL
+            WHERE delivered_at IS NULL
               AND failed_at IS NULL
-            """
+              AND discovered_at >= ?
+            """,
+            ((now - timedelta(days=DESK_DAYS)).strftime("%Y-%m-%d %H:%M:%S"),),
         ).fetchall()
 
     articles = []
 
     for row in rows:
-        attempts = row["processing_attempts"]
-        published_time = article_datetime(
-            row["published_at"],
-            row["discovered_at"],
-        )
+        seen_at = article_datetime(row["published_at"], row["discovered_at"])
+        signals = _json_object(row["signals"])
 
+        if seen_at is None:
+            continue
+
+        # Votes keep a link alive past its publication day; the desk decides
+        # whether it grew enough. Without them the source's window counts.
         cutoff = _source_cutoff(now, row["source"], lookback_hours, source_lookback_hours)
-        in_window = published_time is not None and published_time >= cutoff
-        in_flight_retry = attempts > 0
 
-        if not in_window and not in_flight_retry:
+        if seen_at < (now - timedelta(days=DESK_DAYS) if signals else cutoff):
             continue
 
         articles.append(
@@ -337,22 +373,74 @@ def get_articles_for_daily_processing(
                 "source": row["source"],
                 "title": row["title"],
                 "url": row["url"],
-                "published_at": row["published_at"],
-                "discovered_at": row["discovered_at"],
                 "feed_excerpt": row["feed_excerpt"],
-                "processing_attempts": (attempts),
-                "article_datetime": (published_time),
+                "signals": signals,
+                "seen_at": seen_at,
             }
         )
 
-    articles.sort(
-        key=lambda article: (
-            article["article_datetime"] or datetime.min.replace(tzinfo=timezone.utc),
-            article["id"],
-        )
-    )
-
     return articles
+
+
+def save_plan(day: str, picks: list[dict]) -> None:
+    """Replace what was planned with `picks`: article id and desk notes, in order."""
+    with get_connection() as connection:
+        connection.execute(
+            "UPDATE articles SET desk = NULL, desk_rank = NULL "
+            "WHERE desk_rank IS NOT NULL AND delivered_at IS NULL"
+        )
+        connection.executemany(
+            "UPDATE articles SET title = ?, desk = ?, desk_rank = ? WHERE id = ?",
+            [
+                (
+                    pick["title"],
+                    json.dumps({"day": day, **pick["desk"]}, ensure_ascii=False),
+                    rank,
+                    pick["id"],
+                )
+                for rank, pick in enumerate(picks, start=1)
+            ],
+        )
+
+
+def get_plan(day: str) -> list[dict]:
+    """The articles planned for `day`, in the editor's order, still to be sent."""
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, source, title, url, published_at, feed_excerpt, relevance_score,
+                   why_interesting, topics, discovered_at, processed_at, failed_at,
+                   processing_attempts, title_pt_br, desk
+            FROM articles
+            WHERE desk_rank IS NOT NULL
+              AND delivered_at IS NULL
+            ORDER BY desk_rank, id
+            """
+        ).fetchall()
+
+    planned = []
+
+    for row in rows:
+        desk = _json_object(row["desk"])
+
+        if desk.get("day") != day:
+            continue
+
+        article = {**dict(row), "topics": _topics(row["topics"]), "desk": desk}
+
+        if not article["title_pt_br"]:
+            del article["title_pt_br"]
+
+        planned.append(article)
+
+    return planned
+
+
+def _topics(value: str | None) -> list[str]:
+    try:
+        return json.loads(value or "[]")
+    except json.JSONDecodeError:
+        return []
 
 
 def _article_from_row(row):
@@ -454,39 +542,6 @@ def _strengths_json(feature_strengths: dict | None) -> str | None:
     return json.dumps(feature_strengths, sort_keys=True)
 
 
-def get_scored_articles(days: int) -> list[dict]:
-    """Classifier answers stored in the last `days` days, for offline rescoring."""
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
-
-    with get_connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT source, title, relevance_score, importance,
-                   feature_strengths, processed_at, delivered_at
-            FROM articles
-            WHERE processed_at >= ?
-              AND failed_at IS NULL
-              AND feature_strengths IS NOT NULL
-              AND importance IS NOT NULL
-            ORDER BY processed_at, id
-            """,
-            (cutoff,),
-        ).fetchall()
-
-    return [
-        {
-            "source": row["source"],
-            "title": row["title"],
-            "relevance_score": row["relevance_score"],
-            "importance": row["importance"],
-            "feature_strengths": json.loads(row["feature_strengths"]),
-            "day": row["processed_at"][:10],
-            "delivered": row["delivered_at"] is not None,
-        }
-        for row in rows
-    ]
-
-
 def record_processing_error(
     article_id: int,
     error: str,
@@ -558,88 +613,6 @@ def _source_cutoff(
     return now - timedelta(hours=hours)
 
 
-def get_digest_candidates(
-    lookback_hours: int,
-    minimum_score: int,
-    maximum_articles: int | None = None,
-    source_lookback_hours: dict[str, int] | None = None,
-):
-    now = datetime.now(timezone.utc)
-
-    with get_connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT
-                id,
-                source,
-                title,
-                url,
-                published_at,
-                feed_excerpt,
-                relevance_score,
-                why_interesting,
-                topics,
-                discovered_at,
-                processed_at,
-                delivered_at, title_pt_br
-            FROM articles
-            WHERE processed_at IS NOT NULL
-              AND failed_at IS NULL
-              AND delivered_at IS NULL
-              AND relevance_score >= ?
-            ORDER BY
-                relevance_score DESC,
-                discovered_at DESC,
-                id DESC
-            """,
-            (minimum_score,),
-        ).fetchall()
-
-    articles = []
-
-    for row in rows:
-        candidate_datetime = article_datetime(
-            row["published_at"],
-            row["discovered_at"],
-        )
-
-        cutoff = _source_cutoff(now, row["source"], lookback_hours, source_lookback_hours)
-
-        if candidate_datetime is None or candidate_datetime < cutoff:
-            continue
-
-        topics = []
-
-        if row["topics"]:
-            try:
-                topics = json.loads(row["topics"])
-            except json.JSONDecodeError:
-                topics = []
-
-        articles.append(
-            {
-                "id": row["id"],
-                "source": row["source"],
-                **({"title_pt_br": row["title_pt_br"]} if row["title_pt_br"] else {}),
-                "title": row["title"],
-                "url": row["url"],
-                "published_at": (row["published_at"]),
-                "feed_excerpt": row["feed_excerpt"],
-                "relevance_score": (row["relevance_score"]),
-                "why_interesting": (row["why_interesting"]),
-                "topics": topics,
-                "discovered_at": (row["discovered_at"]),
-                "processed_at": (row["processed_at"]),
-                "delivered_at": (row["delivered_at"]),
-            }
-        )
-
-        if maximum_articles is not None and len(articles) >= maximum_articles:
-            break
-
-    return articles
-
-
 def get_recently_delivered(days: int) -> list[dict]:
     """Stories delivered in the last `days` days, for cross-day deduplication."""
     # Same UTC format mark_articles_delivered writes, so strings compare.
@@ -648,7 +621,7 @@ def get_recently_delivered(days: int) -> list[dict]:
     with get_connection() as connection:
         rows = connection.execute(
             """
-            SELECT title, feed_excerpt
+            SELECT title, url, feed_excerpt
             FROM articles
             WHERE delivered_at >= ?
             ORDER BY delivered_at DESC, id DESC
@@ -656,7 +629,7 @@ def get_recently_delivered(days: int) -> list[dict]:
             (cutoff,),
         ).fetchall()
 
-    return [{"title": row["title"], "feed_excerpt": row["feed_excerpt"]} for row in rows]
+    return [dict(row) for row in rows]
 
 
 def mark_articles_delivered(
@@ -666,7 +639,6 @@ def mark_articles_delivered(
     if not article_ids:
         return
 
-    placeholders = ",".join("?" for _ in article_ids)
     # Same UTC format as CURRENT_TIMESTAMP, so string MAX() and date() keep
     # working; an explicit send time keeps the edition date the email links to.
     timestamp = (
@@ -676,14 +648,11 @@ def mark_articles_delivered(
     )
 
     with get_connection() as connection:
-        connection.execute(
-            f"""
-            UPDATE articles
-            SET delivered_at = ?
-            WHERE id IN ({placeholders})
-              AND delivered_at IS NULL
-            """,
-            [timestamp, *article_ids],
+        connection.executemany(
+            "UPDATE articles SET delivered_at = ?, desk_rank = ? "
+            "WHERE id = ? AND delivered_at IS NULL",
+            # The order the reader got, which the public page repeats.
+            [(timestamp, place, article_id) for place, article_id in enumerate(article_ids, 1)],
         )
 
 
@@ -707,6 +676,8 @@ def get_latest_edition() -> dict | None:
                 FROM articles
             )
             ORDER BY
+                -- Editions older than the news desk have no rank.
+                desk_rank,
                 relevance_score DESC,
                 discovered_at DESC,
                 id DESC
@@ -770,7 +741,7 @@ def get_public_edition(edition_date: str) -> dict | None:
                    why_interesting, topics, title_pt_br
             FROM articles
             WHERE date(delivered_at) = ?
-            ORDER BY relevance_score DESC, discovered_at DESC, id DESC
+            ORDER BY desk_rank, relevance_score DESC, discovered_at DESC, id DESC
             """,
             (edition_date,),
         ).fetchall()

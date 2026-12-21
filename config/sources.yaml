@@ -1,73 +1,205 @@
+# Where the news comes from. `weight` is how much a story counts before
+# anyone votes on it: a lab's own launch post or an author worth reading
+# starts ahead of one more post from a busy news site. Votes, front pages
+# and coverage by several sites count on top of it (app/desk.py).
+#
 # `lookback_hours` keeps a source's posts eligible for longer than the
-# digest's 24-hour window. Blogs publish a few times a week or less,
+# digest's 24-hour window; `site` is the address of its pages when it is
+# not the feed's own. Blogs publish a few times a week or less,
 # so a day-old post from them is still news to the reader.
+
+# Places where the tech community votes or edits. They say what matters;
+# the reader always sees the site that published the page.
+signals:
+  hacker_news: true
+  lobsters: true
+  techmeme: https://www.techmeme.com/
+
 sources:
-  # Discovery / aggregators
+  # Technology news
 
-  - name: Hacker News
-    url: https://news.ycombinator.com/rss
+  - name: TechCrunch
+    url: https://techcrunch.com/feed/
+    weight: 0.3
 
-  - name: Lobsters
-    url: https://lobste.rs/rss
+  - name: The Verge
+    url: https://www.theverge.com/rss/index.xml
+    weight: 0.3
 
-  # Software engineering / industry
+  - name: Ars Technica
+    url: https://arstechnica.com/feed/
+    weight: 0.8
 
-  - name: Sean Goedecke
-    url: https://www.seangoedecke.com/rss.xml
+  - name: The Register
+    url: https://www.theregister.com/headlines.atom
+    weight: 0.5
+
+  - name: The Decoder
+    url: https://the-decoder.com/feed/
+    weight: 0.3
+
+  - name: The New Stack
+    url: https://thenewstack.io/feed/
+
+  - name: InfoQ
+    url: https://feed.infoq.com/
+    site: infoq.com
+
+  - name: LWN
+    url: https://lwn.net/headlines/rss
+    weight: 0.3
+
+  # Security and investigations
+
+  - name: BleepingComputer
+    url: https://www.bleepingcomputer.com/feed/
+    weight: 0.5
+
+  - name: Krebs on Security
+    url: https://krebsonsecurity.com/feed/
+    lookback_hours: 48
+    weight: 2
+
+  - name: 404 Media
+    url: https://www.404media.co/rss/
+    weight: 0.8
+
+  # Brazil
+
+  - name: Tecnoblog
+    url: https://tecnoblog.net/feed/
+    weight: 0.5
+
+  - name: Manual do Usuário
+    url: https://manualdousuario.net/feed/
+    weight: 0.5
+
+  - name: Núcleo
+    url: https://nucleo.jor.br/feed/
+    lookback_hours: 48
+    weight: 1
+
+  - name: Akita on Rails
+    url: https://akitaonrails.com/index.xml
+    max_entries: 20
     lookback_hours: 72
+    weight: 1.5
 
-  - name: The Pragmatic Engineer
-    url: https://newsletter.pragmaticengineer.com/feed
-    lookback_hours: 72
-
-  - name: Julia Evans
-    url: https://jvns.ca/atom.xml
-    lookback_hours: 72
-
-  # The feed carries the whole archive; only the newest posts matter.
-  - name: Dan Luu
-    url: https://danluu.com/atom.xml
-    max_entries: 5
-    lookback_hours: 72
-
-  - name: Cloudflare Blog
-    url: https://blog.cloudflare.com/rss/
-    lookback_hours: 72
-
-  - name: GitHub Engineering
-    url: https://github.blog/engineering/feed/
-    lookback_hours: 72
-
-  # AI / AI engineering
-
-  - name: Latent Space
-    url: https://www.latent.space/feed
-    lookback_hours: 72
-
-  - name: Interconnects
-    url: https://www.interconnects.ai/feed
-    lookback_hours: 72
-
-  - name: Simon Willison
-    url: https://simonwillison.net/atom/entries/
-    lookback_hours: 72
+  # Launches, from who launched
 
   - name: OpenAI
     url: https://openai.com/news/rss.xml
     max_entries: 50
+    weight: 0.8
 
   - name: Google DeepMind
     url: https://deepmind.google/blog/rss.xml
     max_entries: 20
+    weight: 1
+
+  - name: Google
+    url: https://blog.google/technology/ai/rss/
+    weight: 0.3
+
+  - name: Mistral
+    url: https://mistral.ai/rss.xml
+    max_entries: 20
+    weight: 1
+
+  - name: Hugging Face
+    url: https://huggingface.co/blog/feed.xml
+    site: huggingface.co/blog
+    max_entries: 20
+
+  - name: GitHub Blog
+    url: https://github.blog/feed/
+    weight: 0.8
+
+  - name: Cloudflare Blog
+    url: https://blog.cloudflare.com/rss/
+    lookback_hours: 48
+    weight: 1
+
+  - name: Rust Blog
+    url: https://blog.rust-lang.org/feed.xml
+    lookback_hours: 48
+    weight: 1.5
+
+  - name: Go Blog
+    url: https://go.dev/blog/feed.atom
+    lookback_hours: 48
+    weight: 1.5
+
+  - name: TypeScript
+    url: https://devblogs.microsoft.com/typescript/feed/
+    site: devblogs.microsoft.com/typescript
+    lookback_hours: 48
+    weight: 2
+
+  - name: Bun
+    url: https://bun.com/rss.xml
+    max_entries: 10
+    lookback_hours: 48
+    weight: 1
+
+  - name: React
+    url: https://react.dev/rss.xml
+    max_entries: 10
+    lookback_hours: 48
+    weight: 2
+
+  - name: Python Insider
+    url: https://blog.python.org/feeds/posts/default
+    lookback_hours: 48
+    weight: 1
+
+  - name: Kubernetes
+    url: https://kubernetes.io/feed.xml
+    lookback_hours: 48
+
+  - name: WebKit
+    url: https://webkit.org/feed/
+    lookback_hours: 48
+    weight: 0.8
+
+  # Authors and engineering teams
+
+  - name: Simon Willison
+    url: https://simonwillison.net/atom/entries/
     lookback_hours: 72
+    weight: 1.5
 
-  # Technology news / startups
-
-  - name: TechCrunch
-    url: https://techcrunch.com/feed/
-
-  # Technology business / strategy
-
-  - name: Stratechery
-    url: https://stratechery.com/feed/
+  - name: The Pragmatic Engineer
+    url: https://newsletter.pragmaticengineer.com/feed
     lookback_hours: 72
+    weight: 1.5
+
+  - name: Sean Goedecke
+    url: https://www.seangoedecke.com/rss.xml
+    lookback_hours: 72
+    weight: 1.5
+
+  - name: Martin Fowler
+    url: https://martinfowler.com/feed.atom
+    lookback_hours: 72
+    weight: 1.5
+
+  - name: Armin Ronacher
+    url: https://lucumr.pocoo.org/feed.atom
+    lookback_hours: 72
+    weight: 1.5
+
+  - name: Marc Brooker
+    url: https://brooker.co.za/blog/rss.xml
+    lookback_hours: 72
+    weight: 1.5
+
+  - name: Interconnects
+    url: https://www.interconnects.ai/feed
+    lookback_hours: 72
+    weight: 1
+
+  - name: Netflix TechBlog
+    url: https://netflixtechblog.com/feed
+    lookback_hours: 72
+    weight: 1.5

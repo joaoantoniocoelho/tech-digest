@@ -10,7 +10,7 @@ from app.share import edition_date, share_links
 
 RESEND_API_URL = "https://api.resend.com/emails"
 RESEND_TIMEOUT_SECONDS = 15.0
-DEFAULT_FROM = "João Coelho Tech Digest <digest@digest.joaoac.com>"
+DEFAULT_FROM = "Tech Digest <digest@digest.joaoac.com>"
 
 # Web fonts do not load in Gmail; the system stack stays closest to the site's sans.
 FONT_SANS = "-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif"
@@ -161,7 +161,8 @@ def _format_article_date(
     return f"{local.day} {_MONTHS_SHORT[local.month - 1]}".lower()
 
 
-SUBJECT_TITLE_LIMIT = 70
+SUBJECT_TITLE_LIMIT = 90
+PREHEADER_TITLE_LIMIT = 60
 
 
 def _shorten(text: str, limit: int) -> str:
@@ -184,15 +185,17 @@ def digest_subject(
     lead = _clean(first.get("title_pt_br") or first.get("title"))
 
     if not lead:
-        return "João Coelho Tech Digest — " + _format_calendar_date(sent_at)
+        return "Tech Digest, " + _format_calendar_date(sent_at)
 
-    lead = _shorten(" ".join(lead.split()), SUBJECT_TITLE_LIMIT)
-    others = len(articles or []) - 1
+    # The news itself, nothing before it: inboxes cut the line from the right.
+    return _shorten(" ".join(lead.split()), SUBJECT_TITLE_LIMIT)
 
-    if others < 1:
-        return f"leitura de hoje: {lead}"
 
-    return f"destaque: {lead} + {others} " + ("leitura" if others == 1 else "leituras")
+def digest_preheader(articles: list[dict]) -> str:
+    """The line inboxes show after the subject: what else is inside."""
+    titles = (_clean(a.get("title_pt_br") or a.get("title")) for a in articles[1:])
+    others = [_shorten(" ".join(title.split()), PREHEADER_TITLE_LIMIT) for title in titles if title]
+    return "E mais: " + " · ".join(others) if others else ""
 
 
 def _article_href(url: str) -> str:
@@ -285,14 +288,14 @@ def _render_story(
 
 
 SHARE_TITLE = "compartilhe esta edição"
-SHARE_LINE = "conhece alguém que vai gostar dessas leituras? encaminhe este e-mail."
+SHARE_LINE = "conhece alguém que ia gostar de saber disso? encaminhe este e-mail."
 SHARE_LINK_LABEL = "link da edição"
 
 
 def digest_share_links(sent_at: datetime) -> dict[str, str]:
     date = edition_date(sent_at)
     _, long_date = _format_edition_date(datetime.fromisoformat(date))
-    text = f"Tech Digest, {long_date}: leituras sobre engenharia de software e IA."
+    text = f"Tech Digest, {long_date}: o que aconteceu de importante no mundo da tecnologia."
     return share_links(date, text)
 
 
@@ -526,7 +529,7 @@ def render_html_digest(
         rows = _render_paragraph("nenhum artigo atingiu a pontuação mínima.")
 
     return _render_document(
-        preheader=f"{edition_line}.",
+        preheader=digest_preheader(articles) or f"{edition_line}.",
         stamp=_edition_stamp(sent_at),
         heading="edição de hoje",
         subtitle=edition_line,
@@ -537,8 +540,8 @@ def render_html_digest(
 WELCOME_SUBJECT = "Boas-vindas ao Tech Digest"
 WELCOME_LINES = (
     "obrigado por se inscrever.",
-    "todo dia às 7h de Brasília, você recebe até cinco leituras sobre engenharia de software, IA e "
-    "tecnologia. os artigos abrem direto na fonte, no idioma original.",
+    "todo dia às 7h de Brasília, você recebe até cinco links com o que aconteceu de importante no "
+    "mundo da tecnologia. eles abrem direto na fonte, no idioma original.",
 )
 WELCOME_LATEST = "enquanto a próxima não chega, confira a última edição."
 WELCOME_FIRST = "sua primeira edição chega no próximo envio, às 7h de Brasília."

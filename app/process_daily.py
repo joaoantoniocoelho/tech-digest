@@ -1,27 +1,27 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
-from app.db import (
-    get_articles_for_daily_processing,
-    init_db,
-)
-from app.digest import get_processing_lookback_hours, get_processing_source_lookbacks
+from app.db import get_plan, init_db
 from app.log import log_event
+from app.newsroom import plan_edition
 from app.processor import process_articles
+from app.share import edition_date
 
 
 def process_daily() -> dict:
+    """Choose the day's stories, then label the chosen ones."""
     init_db()
 
-    lookback_hours = get_processing_lookback_hours()
-
-    articles = get_articles_for_daily_processing(
-        lookback_hours=lookback_hours,
-        source_lookback_hours=get_processing_source_lookbacks(),
-    )
+    now = datetime.now(timezone.utc)
+    texts = {finalist["id"]: finalist["text"] for finalist in plan_edition(now)}
+    # The classifier only labels what may go out; nothing else needs it.
+    articles = [
+        {**article, "text": texts.get(article["id"])}
+        for article in get_plan(edition_date(now))
+        if not article["processed_at"]
+    ]
 
     print()
-    print(f"Daily processing window: last {lookback_hours} hours")
-    print(f"Eligible unprocessed articles: {len(articles)}")
+    print(f"Stories chosen for the edition and its reserves: {len(texts)}")
 
     summary = process_articles(articles)
     summary["eligible"] = len(articles)
