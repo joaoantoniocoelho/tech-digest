@@ -124,11 +124,11 @@ class ClosingTestCase(unittest.TestCase):
         with patch("app.editor.ask_json", return_value=answer) as self.ask:
             return [(f["title"], f["desk"]["grade"]) for f in close(self.FINALISTS)]
 
-    def test_new_order_drops_what_is_out_and_keeps_what_was_forgotten(self):
+    def test_new_order_drops_repeats_and_keeps_what_was_forgotten(self):
         closed = self._close(
             notas=[{"numero": 3, "nota": 9}, {"numero": 1, "nota": 6}, "noise"],
             ordem=[3, 1, 3, 99, "2"],
-            fora=[4],
+            repetidas=[4],
         )
 
         self.assertEqual(closed, [("three", 9), ("one", 6), ("two", None)])
@@ -139,7 +139,7 @@ class ClosingTestCase(unittest.TestCase):
         self.assertLess(len(self.ask.call_args.args[1]), 4 * (OPENING_LENGTH + 100))
 
     def test_an_empty_edition_is_an_error(self):
-        for answer in ({"ordem": []}, {"ordem": [1, 2], "fora": [1, 2]}, {"ordem": "x"}):
+        for answer in ({"ordem": []}, {"ordem": [1, 2], "repetidas": [1, 2]}, {"ordem": "x"}):
             with self.subTest(answer=answer), self.assertRaisesRegex(ValueError, "empty"):
                 self._close(**answer)
 

@@ -115,7 +115,7 @@ class FakeEditor:
 
     def ask(self, instructions, data, max_output_tokens, effort="low"):
         if "Fechamento" in instructions:
-            return {"notas": [], "ordem": [1, 2, 3], "fora": []}
+            return {"notas": [], "ordem": [1, 2, 3], "repetidas": []}
 
         self.lists.append(data.split("Histórias de hoje:")[1])
         numbers = {}

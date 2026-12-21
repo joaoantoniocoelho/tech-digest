@@ -40,7 +40,8 @@ sabendo disso". A edição é ruim quando ele pensa "e daí?".
 
 - Variedade: cinco links sobre cinco assuntos. IA rende muita notícia todo dia; escolha dela só o
   que importa de verdade e abra espaço para segurança, sistemas, produtos, ciência, Brasil e
-  engenharia. Duas notícias da mesma empresa na mesma edição é uma a mais.
+  engenharia. Duas notícias da mesma empresa na mesma edição é uma a mais, e duas do mesmo tipo de
+  acontecimento (duas quedas de serviço, dois vazamentos) também.
 - A força é uma pista de quanto o mundo falou do assunto, não a resposta. Força alta em assunto que
   não interessa ao leitor fica fora; força baixa em algo que ele ia adorar saber pode entrar.
 - Na dúvida entre uma notícia morna e uma história curiosa ou uma leitura muito votada, fique com a
@@ -49,6 +50,7 @@ sabendo disso". A edição é ruim quando ele pensa "e daí?".
   fazendo para abrir: concreto, com nome conhecido ou consequência clara, entendido em uma leitura.
   Nunca uma pergunta, uma opinião ou um título que esconde o fato.
 - Para cada história escolha o link com o título mais claro e concreto, de preferência a fonte
-  original ou uma reportagem completa de site conhecido. Evite site desconhecido que só repete a
+  original ou uma reportagem completa de site conhecido. Quando a página oficial tem título
+  burocrático ("Atualização da nossa política..."), prefira a reportagem que diz o que mudou. Evite site desconhecido que só repete a
   notícia dos outros.
 - "obrigatoria" é rara: a maioria dos dias não tem nenhuma.

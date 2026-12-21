@@ -101,7 +101,9 @@ class ChooseFinalistsTestCase(unittest.TestCase):
         self.assertNotIn("reader@example.com", self.output)
 
     def test_the_second_pass_has_the_last_word(self):
-        titles = self._choose(_choices(1, 2, 3, 4, 5), closing={"ordem": [3, 1, 5, 4], "fora": [2]})
+        titles = self._choose(
+            _choices(1, 2, 3, 4, 5), closing={"ordem": [3, 1, 5, 4], "repetidas": [2]}
+        )
 
         self.assertEqual(titles, [TITLES[n - 1] for n in (3, 1, 5, 4)])
 
