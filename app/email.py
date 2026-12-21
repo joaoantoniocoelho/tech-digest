@@ -180,7 +180,8 @@ def digest_subject(
     articles: list[dict] | None = None,
 ) -> str:
     sent_at = sent_at or datetime.now().astimezone()
-    lead = _clean((articles or [{}])[0].get("title"))
+    first = (articles or [{}])[0]
+    lead = _clean(first.get("title_pt_br") or first.get("title"))
 
     if not lead:
         return "João Coelho Tech Digest — " + _format_calendar_date(sent_at)
@@ -239,7 +240,7 @@ def _render_story(
     show_topics: bool,
     featured: bool = False,
 ) -> str:
-    title = _clean(article.get("title")) or "sem título"
+    title = _clean(article.get("title_pt_br") or article.get("title")) or "sem título"
     href = _article_href(_clean(article.get("url")))
     meta = _story_meta(article, show_score, show_topics)
     title_size = (
@@ -258,6 +259,13 @@ def _render_story(
             f'<a href="{_esc(href)}" style="color:{INK};text-decoration:none;">{title_html}</a>'
         )
 
+    summary = _clean(article.get("summary_pt_br"))
+    summary_html = (
+        f'<p style="margin:8px 0;{_sans()}font-size:15px;line-height:21px;'
+        f'color:{COPY};">{_esc(summary)}</p>'
+        if summary
+        else ""
+    )
     meta_html = ""
     if meta:
         meta_html = (
@@ -278,7 +286,7 @@ def _render_story(
         f"{label_html}"
         f'<h2 class="story" style="margin:0;{_sans(600)}{title_size}'
         f'color:{INK};">{title_html}</h2>'
-        f"{meta_html}"
+        f"{summary_html}{meta_html}"
         "</td></tr>"
     )
 

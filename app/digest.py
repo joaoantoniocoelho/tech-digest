@@ -312,12 +312,14 @@ def render_text_digest(
         if index == 1 and len(articles) > 1:
             lines.append(FEATURED_LABEL)
 
-        title_line = f"{index}. {article['title']}"
+        title_line = f"{index}. {article.get('title_pt_br') or article['title']}"
 
         if show_score:
             title_line += f" [{article['relevance_score']}]"
 
         lines.append(title_line)
+        if article.get("summary_pt_br"):
+            lines.extend(["", article["summary_pt_br"]])
         lines.append("")
 
         why_interesting = (article["why_interesting"] or "").strip()

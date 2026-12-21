@@ -97,7 +97,7 @@ Feature definitions, weights, inclusion rules, exclusions, and selected score fl
 
 ### One digest, one audience
 
-Tech Digest sends one shared daily edition in Brazilian Portuguese, including welcome emails and plain-text alternatives. Source headlines and approved author notes retain their original wording. The website serves Portuguese at the root and English under `/en`.
+Tech Digest sends one shared daily edition in Brazilian Portuguese, including welcome emails and plain-text alternatives. Original headlines remain available alongside optional translations. Approved author notes retain their original wording. The website serves Portuguese at the root and English under `/en`.
 
 Subscribers do not receive individually personalized rankings.
 
@@ -585,3 +585,23 @@ Tech Digest is in production.
 The current pipeline performs periodic collection, daily classification, deterministic ranking, semantic deduplication, final digest selection, and email delivery.
 
 The public version is intentionally small: one editorial profile, one daily edition, and a simple subscribe/unsubscribe flow.
+
+### Optional Brazilian Portuguese translation
+
+Set `CF_ACCOUNT_ID` and a restricted Workers AI token in `CF_WORKERS_AI_TOKEN` in the
+process environment. Keep secrets out of Git. Before enabling scheduled calls, run
+`python -m app.translation` with these variables exported. It sends two fixed sample
+headlines and one excerpt to Cloudflare, prints validated results and never opens the
+database or sends email. Check the Portuguese wording and factual fidelity.
+Each manual test uses account quota outside the scheduled limit.
+
+Set `DIGEST_TRANSLATE=1` after verification and reload the application environment.
+One non-streaming GPT-OSS 120B request covers up to five selected articles before
+delivery to subscribers. Only IDs, titles and bounded RSS excerpts are submitted.
+SQLite limits scheduled calls to two attempts per UTC day including failures.
+This is a request limit, not an account-wide billing cap. Keep Workers Free for
+a hard free-tier limit. Unset the flag to stop new requests.
+
+The optional SQLite/API fields are `title_pt_br`, `summary_pt_br` and `summary_en`.
+Missing context means no summary. Existing editions are not backfilled. Errors
+leave the source headline available. Curator notes and article URLs are unchanged.

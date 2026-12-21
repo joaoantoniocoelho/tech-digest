@@ -6,6 +6,7 @@ _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _UNSUBSCRIBE_RE = re.compile(r"/unsubscribe/[A-Za-z0-9_\-]{10,}")
 _SECRET_ENV_NAMES = (
     "TYPESAFE_API_KEY",
+    "CF_WORKERS_AI_TOKEN",
     "RESEND_API_KEY",
     "DIGEST_JOB_TOKEN",
     "DIGEST_REVALIDATE_TOKEN",
