@@ -16,6 +16,9 @@ GUIDE_PATH = Path("config/editor.md")
 KINDS = ("noticia", "lancamento", "seguranca", "curiosidade", "leitura")
 FINALISTS = 12
 MAX_LINKS = 4
+# A shorter title is mostly a bare product name: it says nothing to who has not
+# heard of it, and the first title is the subject of the e-mail.
+TELLING_TITLE_WORDS = 5
 # Enough of a page to tell news from advertising.
 OPENING_LENGTH = 700
 
@@ -71,6 +74,23 @@ def link_order(links: list[dict], source_weights: dict[str, float]) -> list[dict
         chosen.setdefault(host(link["url"]), link)
 
     return list(chosen.values())[:MAX_LINKS]
+
+
+def _telling_link(chosen: dict, options: list[dict], known_sources: dict[str, float]) -> dict:
+    """The chosen link, or a known site's when only its title tells the news."""
+    if len(chosen["title"].split()) >= TELLING_TITLE_WORDS:
+        return chosen
+
+    return next(
+        (
+            link
+            for link in options
+            if link["source"] in known_sources
+            and len(link["title"].split()) >= TELLING_TITLE_WORDS
+            and "?" not in link["title"]
+        ),
+        chosen,
+    )
 
 
 def _signals_in_words(story: dict) -> str:
@@ -135,7 +155,7 @@ def rank(
     used: set[int] = set()
 
     for item in answer["escolhas"]:
-        pick = _read_pick(item, stories)
+        pick = _read_pick(item, stories, source_weights)
 
         if pick is None or pick["number"] in used:
             continue
@@ -191,7 +211,7 @@ def _numbers(value: object) -> list[int]:
     return [n for n in value if type(n) is int] if isinstance(value, list) else []
 
 
-def _read_pick(item: object, stories: list[dict]) -> dict | None:
+def _read_pick(item: object, stories: list[dict], known_sources: dict[str, float]) -> dict | None:
     if not isinstance(item, dict):
         return None
 
@@ -204,6 +224,7 @@ def _read_pick(item: object, stories: list[dict]) -> dict | None:
     letter = str(item.get("link") or "a").strip().lower()[:1]
     index = "abcdef".find(letter)
     chosen = options[index] if 0 <= index < len(options) else options[0]
+    chosen = _telling_link(chosen, options, known_sources)
     kind = item.get("tipo")
 
     return {

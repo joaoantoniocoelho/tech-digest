@@ -61,6 +61,23 @@ class EditorTestCase(unittest.TestCase):
         self.assertTrue(second["ai"] and second["must"])
         self.assertEqual((second["same_as"], second["reason"]), ([3], "caiu tudo"))
 
+    def test_a_bare_product_name_gives_way_to_a_title_that_tells_the_news(self):
+        official = _link("Gemini Helium", "https://google.com/1", source="Google")
+        story = _story(
+            official,
+            _link("Is Gemini Helium any good at all?", "https://a.com/1", source="Go Blog"),
+            _link("Some blog repeats the Helium news", "https://b.com/1", source="unknown"),
+            _link("Google launches a faster Gemini Helium", "https://c.com/1", source="Go Blog"),
+        )
+
+        with patch("app.editor.ask_json", return_value={"escolhas": [_choice(1)]}):
+            told = rank([story], {"Google": 1.0, "Go Blog": 1.0}, [], NOW)
+            alone = rank([_story(official)], {"Google": 1.0}, [], NOW)
+
+        self.assertEqual(told[0]["links"][0]["url"], "https://c.com/1")
+        self.assertIn(official["url"], [link["url"] for link in told[0]["links"]])
+        self.assertEqual(alone[0]["links"][0]["url"], official["url"])
+
     def test_a_story_is_picked_once(self):
         picks = self._rank(_choice(1, mesma_de=[3]), _choice(3), _choice(1), _choice(2))
 
