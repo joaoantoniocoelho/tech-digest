@@ -369,7 +369,7 @@ def _render_note(note: dict) -> str:
 
 
 def _render_footer(unsubscribe_url: str | None) -> str:
-    links = [("site", "https://joaoac.com"), ("x", "https://x.com/joaoac_")]
+    links = [("site", "https://joaoac.com"), ("x", "https://x.com/techdigestbr")]
     if unsubscribe_url:
         links.append(("cancelar inscrição", unsubscribe_url))
 

@@ -719,18 +719,35 @@ def list_public_editions(limit: int, offset: int = 0) -> list[dict[str, str | in
     with get_connection() as connection:
         rows = connection.execute(
             """
-            SELECT date(delivered_at) AS edition_date,
-                   COUNT(*) AS article_count
-            FROM articles
-            WHERE delivered_at IS NOT NULL
-            GROUP BY date(delivered_at)
-            ORDER BY edition_date DESC
+            SELECT editions.edition_date, editions.article_count, lead.title, lead.title_pt_br
+            FROM (
+                SELECT date(delivered_at) AS edition_date, COUNT(*) AS article_count
+                FROM articles
+                WHERE delivered_at IS NOT NULL
+                GROUP BY date(delivered_at)
+            ) AS editions
+            JOIN articles AS lead ON lead.id = (
+                -- Same order as get_public_edition, so this is the first story readers see.
+                SELECT id FROM articles
+                WHERE date(delivered_at) = editions.edition_date
+                ORDER BY desk_rank, relevance_score DESC, discovered_at DESC, id DESC
+                LIMIT 1
+            )
+            ORDER BY editions.edition_date DESC
             LIMIT ? OFFSET ?
             """,
             (limit, offset),
         ).fetchall()
 
-    return [{"date": row["edition_date"], "article_count": row["article_count"]} for row in rows]
+    return [
+        {
+            "date": row["edition_date"],
+            "article_count": row["article_count"],
+            "title": row["title"],
+            **({"title_pt_br": row["title_pt_br"]} if row["title_pt_br"] else {}),
+        }
+        for row in rows
+    ]
 
 
 def get_public_edition(edition_date: str) -> dict | None:

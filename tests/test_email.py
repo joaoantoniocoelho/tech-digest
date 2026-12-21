@@ -101,7 +101,7 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
             "Compiler design · nota 87",
             html,
         )
-        self.assertIn('href="https://x.com/joaoac_"', html)
+        self.assertIn('href="https://x.com/techdigestbr"', html)
         self.assertIn('href="https://joaoac.com"', html)
         self.assertNotIn("unsubscribe", html)
 

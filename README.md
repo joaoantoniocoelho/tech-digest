@@ -242,8 +242,10 @@ successful daily send. Unsent articles are never returned by these endpoints.
 `400`, and a page past the end returns an empty list:
 
 ```json
-{"editions": [{"date": "2026-10-05", "article_count": 8}], "page": 1, "has_more": true}
+{"editions": [{"date": "2026-10-05", "article_count": 5, "title": "Top story"}], "page": 1, "has_more": true}
 ```
+
+`title` is the edition's lead; `title_pt_br` comes along when that title was translated.
 
 `GET /digests/YYYY-MM-DD` also returns `older_date` and `newer_date`, the adjacent
 published editions (or `null`), so the site can link between editions without
