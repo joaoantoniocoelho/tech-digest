@@ -83,6 +83,9 @@ class DuplicateStoryTestCase(unittest.TestCase):
 
 LIMITS = {
     "max_ai": 2,
+    "ai_hard_limit": 3,
+    "max_security": 2,
+    "minimum_score": 7.5,
     "max_reads": 2,
     "max_per_source": 2,
     "max_hacker_news_only": 2,
@@ -146,6 +149,25 @@ class SelectEditionTestCase(unittest.TestCase):
         finalists = [_pick("ai 0", ai=True), _pick("ai 1", ai=True), _pick("ai 2", ai=True)]
 
         self.assertEqual(self._select([*finalists, _pick("a")]), ["ai 0", "ai 1", "ai 2", "a"])
+
+    def test_a_good_skipped_pick_beats_a_weak_one(self):
+        finalists = [
+            *(_pick(f"breach {n}", kind="seguranca", score=10) for n in range(3)),
+            _pick("big", score=9),
+            _pick("filler", score=5),
+            _pick("more filler", score=4),
+        ]
+
+        self.assertEqual(
+            self._select(finalists), ["breach 0", "breach 1", "breach 2", "big", "filler"]
+        )
+
+    def test_ai_never_goes_past_its_hard_limit(self):
+        finalists = [_pick(f"ai {n}", ai=True, score=10) for n in range(5)]
+
+        self.assertEqual(
+            self._select([*finalists, _pick("filler", score=4)]), ["ai 0", "ai 1", "ai 2", "filler"]
+        )
 
     def test_news_leads_even_when_an_essay_ranks_first(self):
         finalists = [_pick("essay", kind="leitura"), _pick("news"), _pick("more")]

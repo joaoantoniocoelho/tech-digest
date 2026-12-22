@@ -53,7 +53,8 @@ When it fails:
 | Rule | Where | Why |
 | --- | --- | --- |
 | At most 2 stories found only on Hacker News, 3 in the worst case; at most 14 on the shortlist | `edition`, `desk` in `config/digest.yaml` | It publishes more than everyone else together and used to fill whole editions |
-| At most 2 AI stories, 3 when the editor marks one as unmissable | `max_ai` | Same reason; a big launch still gets in |
+| At most 2 AI stories, and never more than 3 | `max_ai`, `ai_hard_limit` | Same reason; the third needs to be unmissable, or better than a weak story on another subject |
+| At most 2 security stories | `max_security` | Breaches come every day |
 | At most 2 articles or essays | `max_reads` | The digest is news first |
 | At most 2 links per site | `max_per_source` | |
 | One link per story; nothing that went out in the last 5 days | `group_stories`, `dedup_lookback_days`, and a last check by Jev on the chosen ones | |
@@ -61,7 +62,11 @@ When it fails:
 | Every link opens for any reader, in English or Portuguese | `is_open`, `unreadable_domains` | |
 | No job posts, profanity or resurfaced posts with a past year | `title_filters` | |
 
-A pick over a limit is skipped; it comes back only if the edition would otherwise have fewer than five links.
+The final order is the editor's grade (0 to 10) plus up to 5 points for the size of the story (`WEIGHT_IN_ORDER` in `app/editor.py`), so the biggest news of the day does not lose its place to a taste for the obscure. Below `minimum_score` a story is weak.
+
+A pick over a limit is skipped. It comes back when the good stories run out, before any weak one; the hard limits hold until the end.
+
+When the chosen link is titled with little more than a product name, the story goes out through a known site whose title tells the news.
 
 ## Where to look when an edition is bad
 

@@ -53,4 +53,6 @@ sabendo disso". A edição é ruim quando ele pensa "e daí?".
   original ou uma reportagem completa de site conhecido. Quando a página oficial tem título
   burocrático ("Atualização da nossa política..."), prefira a reportagem que diz o que mudou. Evite site desconhecido que só repete a
   notícia dos outros.
+- O título é tudo o que o leitor vê antes de clicar. Só o nome de um produto ("Acme 3", "Conheça o
+  Acme") não conta nada: escolha a reportagem que diz o que ele é, o que faz ou por que importa.
 - "obrigatoria" é rara: a maioria dos dias não tem nenhuma.

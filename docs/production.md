@@ -172,7 +172,7 @@ the selected headlines, once per edition
 
 The editor ([curation.md](curation.md)) uses the same account and token, with no
 switch of its own: without the variables the edition is chosen by weight alone.
-It makes two calls a day, about 600 neurons in total, against the 10,000 free
+It makes two calls a day, about 700 neurons in total, against the 10,000 free
 neurons a day. On a Workers Paid account anything above the free allocation is
 billed, and other Workers AI use on the same account shares that allowance.
 

@@ -6,6 +6,7 @@ rewritten here, and the edition's fixed rules (limits per kind, no repeats,
 readable pages) are enforced in code afterwards.
 """
 
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -16,6 +17,16 @@ GUIDE_PATH = Path("config/editor.md")
 KINDS = ("noticia", "lancamento", "seguranca", "curiosidade", "leitura")
 FINALISTS = 12
 MAX_LINKS = 4
+# With fewer different words a title is mostly a bare product name ("Acme 3 and
+# Acme Pro 3"): it says nothing to who has not heard of it, and the first title is
+# the subject of the e-mail.
+TELLING_TITLE_WORDS = 5
+_WORD = re.compile(r"[^\W\d][\w'’]*")
+# How much the size of a story counts next to the editor's grade: the biggest
+# news of the day is worth a few points, never the whole decision.
+WEIGHT_IN_ORDER = 0.3
+MAX_WEIGHT_IN_ORDER = 16
+MIDDLE_GRADE = 5
 # Enough of a page to tell news from advertising.
 OPENING_LENGTH = 700
 
@@ -71,6 +82,31 @@ def link_order(links: list[dict], source_weights: dict[str, float]) -> list[dict
         chosen.setdefault(host(link["url"]), link)
 
     return list(chosen.values())[:MAX_LINKS]
+
+
+def _is_telling(title: str) -> bool:
+    return len(set(_WORD.findall(title.casefold()))) >= TELLING_TITLE_WORDS
+
+
+def _by_telling_title(
+    chosen: dict, options: list[dict], known_sources: dict[str, float]
+) -> list[dict]:
+    """The chosen link first, then the others in case its page does not open.
+
+    A known site whose title tells the news goes before a bare product name,
+    even a chosen one.
+    """
+
+    def place(link: dict) -> int:
+        is_telling = _is_telling(link["title"])
+
+        if link is chosen and is_telling:
+            return 0
+        if is_telling and link["source"] in known_sources and "?" not in link["title"]:
+            return 1
+        return 2 if link is chosen else 3
+
+    return sorted(options, key=place)
 
 
 def _signals_in_words(story: dict) -> str:
@@ -135,7 +171,7 @@ def rank(
     used: set[int] = set()
 
     for item in answer["escolhas"]:
-        pick = _read_pick(item, stories)
+        pick = _read_pick(item, stories, source_weights)
 
         if pick is None or pick["number"] in used:
             continue
@@ -152,8 +188,10 @@ def rank(
 def close(finalists: list[dict]) -> list[dict]:
     """The finalists in final order, after a look at their pages.
 
-    Raises when the answer is unusable. Repeats are dropped; the ones the answer
-    forgets stay at the end, in case a limit skips a better one.
+    The order is the editor's grade plus the size of the story; the editor's own
+    order breaks ties, and stands alone when there are no grades. Raises when the
+    answer is unusable. Repeats are dropped; the ones the answer forgets stay, in
+    case a limit skips a better one.
     """
     described = [
         f"[{number}] {finalist['title'][:180]} ({site_name(finalist['url'])}); "
@@ -177,21 +215,34 @@ def close(finalists: list[dict]) -> list[dict]:
     grades = {
         grade["numero"]: grade.get("nota")
         for grade in answer.get("notas") or []
-        if isinstance(grade, dict) and type(grade.get("numero")) is int
+        if isinstance(grade, dict)
+        and type(grade.get("numero")) is int
+        and type(grade.get("nota")) in (int, float)
     }
     kept = [n for n in (*order, *(n for n in numbers if n not in order)) if n not in dropped]
 
-    return [
-        {**finalists[n - 1], "desk": {**finalists[n - 1]["desk"], "grade": grades.get(n)}}
-        for n in kept
-    ]
+    closed = []
+
+    for n in kept:
+        desk = {**finalists[n - 1]["desk"], "grade": grades.get(n)}
+        closed.append({**finalists[n - 1], "desk": {**desk, "score": _score(desk)}})
+
+    if not grades:
+        return [{**f, "desk": {**f["desk"], "score": None}} for f in closed]
+
+    return sorted(closed, key=lambda finalist: -finalist["desk"]["score"])
+
+
+def _score(desk: dict) -> float:
+    grade = MIDDLE_GRADE if desk["grade"] is None else desk["grade"]
+    return round(grade + WEIGHT_IN_ORDER * min(desk["weight"], MAX_WEIGHT_IN_ORDER), 2)
 
 
 def _numbers(value: object) -> list[int]:
     return [n for n in value if type(n) is int] if isinstance(value, list) else []
 
 
-def _read_pick(item: object, stories: list[dict]) -> dict | None:
+def _read_pick(item: object, stories: list[dict], known_sources: dict[str, float]) -> dict | None:
     if not isinstance(item, dict):
         return None
 
@@ -209,8 +260,7 @@ def _read_pick(item: object, stories: list[dict]) -> dict | None:
     return {
         "number": number,
         "story": stories[number - 1],
-        # The chosen page first, the others in case it does not open.
-        "links": [chosen, *(link for link in options if link is not chosen)],
+        "links": _by_telling_title(chosen, options, known_sources),
         "same_as": _numbers(item.get("mesma_de")),
         "kind": kind if kind in KINDS else "noticia",
         "ai": item.get("ia") is True,
