@@ -24,7 +24,9 @@ Implemented:
 - deterministic relevance scoring
 - limits per edition (AI, essays, site, Hacker News), fixed title rules, and no repeated story for 5 days
 - five-link edition whose first headline is the email subject
-- Email delivery through Resend after a successful send
+- headlines translated to Brazilian Portuguese
+- Email delivery through Resend
+- confirmed signup (double opt-in), and removal of bounces and complaints
 
 ## Next: Daily Use and Calibration
 
@@ -52,9 +54,9 @@ The public version should still avoid reproducing original article content.
 The editorial unit remains:
 
 ```text
-title
-why it matters / why it is interesting
-source attribution
+title, translated to Brazilian Portuguese
+source and publication date
+subjects (at most three labels)
 link to original
 ```
 
@@ -82,7 +84,7 @@ For now, Tech Digest does not need:
 - PostgreSQL;
 - distributed queues;
 - vector databases;
-- a web frontend;
+- a web frontend in this repository (the site lives in `joaoac.com/digest`);
 - parallel classifier inference across articles.
 
 The project should remain simple until actual usage creates a reason for additional infrastructure.
