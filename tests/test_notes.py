@@ -301,9 +301,9 @@ class SendWithNoteTestCase(NoteDatabaseTestCase):
             html, text = call.kwargs["html_body"], call.kwargs["text"]
             self.assertIn("uma nota do joão", html)
             self.assertIn(f'href="{URL}"', html)
-            self.assertLess(html.index("My post"), html.index("Curated story"))
+            self.assertLess(html.index("Curated story"), html.index("My post"))
             self.assertIn("uma nota do joão", text)
-            self.assertLess(text.index("My post"), text.index("Curated story"))
+            self.assertLess(text.index("Curated story"), text.index("My post"))
 
         note = self.stored()
         self.assertEqual(note["status"], "sent")

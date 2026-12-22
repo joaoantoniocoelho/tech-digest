@@ -133,8 +133,8 @@ class HttpApiTestCase(unittest.TestCase):
             json.loads(body),
             {
                 "editions": [
-                    {"date": "2026-09-30", "article_count": 1},
-                    {"date": "2026-09-29", "article_count": 2},
+                    {"date": "2026-09-30", "article_count": 1, "title": "New story"},
+                    {"date": "2026-09-29", "article_count": 2, "title": "First story"},
                 ],
                 "page": 1,
                 "has_more": False,

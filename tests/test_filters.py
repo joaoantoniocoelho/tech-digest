@@ -6,7 +6,7 @@ runpy.run_path(str(Path(__file__).with_name("_bootstrap.py")))
 
 import yaml
 
-from app.filters import is_blocked_title, is_launch_post
+from app.filters import is_blocked_title
 
 FILTERS = {
     "blocked_phrases": ["is hiring"],
@@ -51,16 +51,6 @@ class BlockedTitleTestCase(unittest.TestCase):
 
     def test_no_filters_blocks_nothing(self):
         self.assertFalse(self._blocked("Acme is hiring", {}))
-
-
-class LaunchPostTestCase(unittest.TestCase):
-    def test_show_and_launch_prefixes(self):
-        self.assertTrue(is_launch_post("Show HN: A tiny database"))
-        self.assertTrue(is_launch_post("  launch hn: Tasklet"))
-
-    def test_other_titles(self):
-        self.assertFalse(is_launch_post("Ask HN: What are you working on?"))
-        self.assertFalse(is_launch_post("How to Show HN properly"))
 
 
 class ShippedConfigTestCase(unittest.TestCase):

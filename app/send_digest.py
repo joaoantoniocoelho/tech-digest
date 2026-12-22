@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from app.db import get_pending_note, mark_articles_delivered, mark_note_sent
+from app.db import get_pending_note, get_plan, init_db, mark_articles_delivered, mark_note_sent
 from app.digest import (
     build_digest,
     load_digest_config,
@@ -12,6 +12,7 @@ from app.email import (
     send_email,
 )
 from app.log import log_event, redact_email, redact_text
+from app.process_daily import process_daily
 from app.publication import revalidate_published_edition
 from app.share import edition_date
 from app.subscribers import (
@@ -23,8 +24,24 @@ from app.translation import enrich
 # from app.telegram import send_message
 
 
+def _ensure_plan() -> None:
+    """The 06:50 job plans the edition. If it did not run or broke, try once more."""
+    init_db()
+
+    if get_plan(edition_date(datetime.now().astimezone())):
+        return
+
+    try:
+        process_daily()
+    except Exception as error:
+        log_event(
+            "late_plan", status="error", error=redact_text(f"{type(error).__name__}: {error}")
+        )
+
+
 def send_daily_digest() -> dict:
     config = load_digest_config()
+    _ensure_plan()
     digest = build_digest()
     articles = digest["articles"]
     summary = {

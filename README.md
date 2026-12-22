@@ -1,14 +1,12 @@
 # Tech Digest
 
-A daily technology digest powered by AI classification, deterministic ranking, and semantic deduplication.
+Five links a day with what happened in technology, chosen by an AI editor from what the community is actually talking about.
 
-Tech Digest collects articles from selected technology sources, uses [TypeSafe Jev](https://typesafe.ai) for structured classification, ranks them against an explicit interest profile, removes repeated coverage of the same stories, and delivers a concise daily edition by email.
+Tech Digest collects news from selected sources and from the places where the tech community votes (Hacker News, Lobsters, Techmeme), groups the links into stories, lets an AI editor with a written guide pick the ones worth knowing, and delivers a short edition by email every morning.
 
 The goal is not to summarize the internet.
 
-The goal is to answer a much simpler question:
-
-> Which links are actually worth opening?
+The goal is that the reader thinks: good thing I subscribe, or I might have missed this.
 
 Public site: [digest.joaoac.com](https://digest.joaoac.com)
 
@@ -17,8 +15,8 @@ Public site: [digest.joaoac.com](https://digest.joaoac.com)
 Tech Digest is designed to:
 
 - collect technology articles automatically throughout the day;
-- classify recent articles using structured model decisions;
-- rank them using deterministic scoring;
+- tell what mattered from outside evidence: votes, front pages, how many outlets ran a story;
+- let an AI editor choose, under limits the code enforces;
 - make major developments difficult to miss;
 - collapse repeated coverage of the same underlying story;
 - avoid republishing or permanently storing article content;
@@ -41,23 +39,15 @@ The original article remains the destination.
 
 ## Principles
 
-### AI where it helps, deterministic logic where it matters
+### AI where it helps, code where it matters
 
-Jev is used for decisions that benefit from semantic understanding, such as:
+Choosing what is worth telling needs judgment, so an AI editor does it, following a guide anyone can read and change (`config/editor.md`).
 
-- identifying which interests are present in an article;
-- evaluating article importance;
-- determining whether two articles cover the same underlying story.
-
-The final relevance score is not generated directly by the model.
-
-Instead, structured classification outputs are passed to deterministic Python scoring logic.
-
-This keeps ranking inspectable, reproducible, and easy to tune.
+What must hold every day is code: how many stories of one subject or site fit, no repeats, no page that asks the reader to pay, no link the model made up. If the editor is down, the heaviest stories go out under the same rules.
 
 ### Do not republish articles
 
-Full article text is used temporarily during classification and is not persisted in the database.
+Full article text is used temporarily while choosing and classifying and is not persisted in the database.
 
 Persisted article data contains metadata and derived information such as:
 
@@ -78,22 +68,7 @@ The output should make it easier to decide what deserves attention, not replace 
 
 ### Explicit editorial behavior
 
-The system has an explicit interest profile rather than asking a model to decide vaguely whether something is "interesting."
-
-Articles are classified against features such as:
-
-- major AI model developments;
-- AI agents;
-- software engineering;
-- developer tools;
-- security;
-- engineering culture;
-- technology business strategy;
-- AI research;
-- infrastructure;
-- privacy.
-
-Feature definitions, weights, inclusion rules, exclusions, and selected score floors are stored in configuration and can be inspected directly.
+What the digest wants is written down: the editorial guide in `config/editor.md`, the sources in `config/sources.yaml` and the limits in `config/digest.yaml`. TypeSafe Jev labels each chosen link against the interests in `config/interests.yaml`; the labels tell the reader what a link is about and do not decide what goes out.
 
 ### One digest, one audience
 
@@ -106,64 +81,44 @@ The editorial profile belongs to the digest itself, and every active subscriber 
 ## Architecture
 
 ```text
-Selected sources
+Feeds, Hacker News, Lobsters, Techmeme
       |
-      |  periodic collection
+      |  every 4 hours
       v
-Feed Collector
+SQLite metadata and signals
       |
+      |  once a day
       v
-SQLite metadata
-      |
-      |  daily processing window
-      v
-Article URL
+Stories, weighted by votes and coverage
       |
       v
-HTTPX + Trafilatura
-      |
-      |  RSS excerpt fallback when needed
-      v
-Temporary article text
+AI editor: finalists
       |
       v
-TypeSafe Jev
+Pages opened (HTTPX + Trafilatura)
       |
       v
-Structured feature scores
+AI editor: final order
       |
       v
-Deterministic Python scoring
+TypeSafe Jev labels
       |
       v
-Ranked candidates
+Limits and repeats, in code
       |
       v
-Jev semantic deduplication
-      |
-      v
-Top 8
-      |
-      v
-HTML email
-      |
-      v
-Active subscribers
+HTML email to active subscribers
 ```
 
-Collection, classification, ranking, deduplication, and delivery are separate responsibilities.
+Collection, choice, classification and delivery are separate responsibilities.
 
-The collector stores article metadata and RSS excerpts. It does not classify articles.
+The collector stores article metadata, RSS excerpts and what the aggregators said. Article text exists only during processing and is discarded afterward.
 
-The daily processor selects eligible unprocessed articles from the configured publication window and classifies them sequentially.
-
-Article text exists only during processing and is discarded afterward.
-
-The digest builder ranks eligible articles, considers a larger candidate pool, removes repeated coverage of the same stories, and fills the final edition with up to five articles, the first one featured.
+See [Curation](docs/curation.md) for how the edition is chosen.
 
 ## Classification
 
-Each article is evaluated using TypeSafe Jev `system_one`.
+Each chosen article is evaluated using TypeSafe Jev `system_one`.
 
 Jev produces typed scores for the configured interests and for overall article importance.
 
@@ -186,40 +141,11 @@ The classifier is intentionally conservative:
 
 The result is a structured feature vector rather than free-form model-generated ranking.
 
-## Relevance Scoring
+The scores become the labels shown next to each link. See [Relevance Scoring](docs/relevance-scoring.md).
 
-Relevance is calculated deterministically in Python.
+## No Repeated Stories
 
-The scoring layer combines:
-
-- configured feature weights;
-- feature strengths;
-- diminishing contributions from additional matches;
-- article importance;
-- negative-interest penalties;
-- explicit score floors for selected high-priority direct matches.
-
-A direct match on a high-priority feature can define a minimum score without changing the classifier itself.
-
-This is used for editorial rules such as making genuinely major AI model releases very likely to reach the final digest.
-
-See [Relevance Scoring](docs/relevance-scoring.md) for the complete scoring model.
-
-## Semantic Deduplication
-
-Ranking and deduplication are separate stages.
-
-The system first builds a ranked candidate pool.
-
-Jev then compares candidate stories semantically to determine whether multiple links are primarily about the same underlying event, release, incident, or development.
-
-Python keeps the preferred representative deterministically and continues filling the digest until it reaches the configured maximum.
-
-This prevents repeated coverage from consuming multiple slots while still allowing distinct analysis or follow-up pieces to compete independently.
-
-The comparison also covers the stories delivered in the last three days, so the same story does not return in a later edition.
-
-Before that, fixed editorial rules cap how many articles one source can place in an edition (three for Hacker News) and drop job posts, profane titles, resurfaced old posts, and all but one "Show HN" per edition. See [Relevance Scoring](docs/relevance-scoring.md#editorial-rules).
+Links about the same event are grouped before anything is chosen, by address, by Techmeme cluster and by title. The editor also marks stories that tell the same event, and Jev compares the chosen ones with each other and with what went out in the last five days.
 
 ## Content Acquisition
 
@@ -234,7 +160,7 @@ Article URL
 
 If direct extraction fails, Tech Digest can use a sufficiently informative RSS excerpt.
 
-If neither source is usable, the article is retried before falling back to conservative metadata-only classification using its title and URL.
+If neither source is usable, classification falls back to its title and URL.
 
 This keeps the pipeline resilient without requiring browser automation or storing publisher content.
 
@@ -244,17 +170,18 @@ Sources are configured in `config/sources.yaml`.
 
 The current mix includes:
 
-- Hacker News and Lobsters, capped per edition;
-- engineering and technology newsletters;
-- first-hand technical blogs (Simon Willison, Julia Evans, Dan Luu, Cloudflare, GitHub Engineering);
-- technology publications;
-- official RSS feeds such as OpenAI's and Google DeepMind's.
+- technology news (Ars Technica, The Verge, TechCrunch, The Register, Tecnoblog);
+- security and investigations (BleepingComputer, Krebs on Security, 404 Media);
+- first-hand announcements (OpenAI, Google DeepMind, Mistral, GitHub, languages and frameworks);
+- blogs worth reading (Simon Willison, The Pragmatic Engineer, Marc Brooker).
+
+Hacker News, Lobsters and Techmeme are read as evidence of what matters. The source shown to the reader is always the site that published the page.
 
 RSS sources may optionally limit how many entries are imported from unusually large historical feeds.
 
 URL-based deduplication prevents the same feed item from being stored twice.
 
-Semantic story deduplication happens later, when the final digest is assembled.
+Story deduplication happens later, when the edition is chosen.
 
 ## Subscribers
 
@@ -303,7 +230,7 @@ Each recipient gets an individual message so unsubscribe links remain private.
 
 Delivery failures are isolated per recipient and do not prevent the remaining subscriber list from receiving the edition.
 
-An edition can open with "a note from joão": a hand-written intro to a new post on the author's blog, sent once and only after explicit approval. See [Authorial notes](docs/editorial.md).
+An edition can close with "uma nota do joão": a hand-written intro to a new post on the author's blog, sent once and only after explicit approval. See [Authorial notes](docs/editorial.md).
 
 Published editions are also available to the public site through `GET /digests` and
 `GET /digests/YYYY-MM-DD`. These read the articles already marked as delivered in
@@ -315,8 +242,10 @@ successful daily send. Unsent articles are never returned by these endpoints.
 `400`, and a page past the end returns an empty list:
 
 ```json
-{"editions": [{"date": "2026-10-05", "article_count": 8}], "page": 1, "has_more": true}
+{"editions": [{"date": "2026-10-05", "article_count": 5, "title": "Top story"}], "page": 1, "has_more": true}
 ```
+
+`title` is the edition's lead; `title_pt_br` comes along when that title was translated.
 
 `GET /digests/YYYY-MM-DD` also returns `older_date` and `newer_date`, the adjacent
 published editions (or `null`), so the site can link between editions without
@@ -348,6 +277,7 @@ Important values include:
 
 - `TYPESAFE_API_KEY` — TypeSafe/Jev access;
 - optional `TYPESAFE_MODEL` — Jev model selection;
+- `CF_ACCOUNT_ID` and `CF_WORKERS_AI_TOKEN` — the AI editor and headline translation (without them the edition is chosen by weight alone);
 - `RESEND_API_KEY` — email delivery;
 - optional `RESEND_FROM` — sender identity;
 - `PUBLIC_BASE_URL` — public URL used for unsubscribe links;
@@ -366,16 +296,13 @@ Never commit real secrets.
 - configurable per-source entry limits
 - SQLite persistence
 - URL-based article deduplication
-- daily publication-window processing
+- Hacker News, Lobsters and Techmeme read as signals
+- links grouped into stories and weighted by outside evidence
+- daily choice by an AI editor, in two passes, with a written guide
+- fallback edition when the editor is unavailable
+- limits per subject, kind and site; no repeated story for five days
 - article extraction using HTTPX and Trafilatura
-- RSS excerpt fallback
-- conservative metadata-only fallback
-- TypeSafe Jev classification with typed `Score` outputs
-- deterministic relevance scoring
-- explicit editorial score floors
-- configurable interest profile
-- semantic story deduplication with Jev
-- ranked top-5 daily digest with a featured pick
+- TypeSafe Jev labels with typed `Score` outputs
 - HTML email delivery through Resend
 - public subscribe/unsubscribe flow
 - processing and delivery logs
@@ -390,8 +317,12 @@ tech-digest/
 ├── app/
 │   ├── __init__.py
 │   ├── main.py
-│   ├── process_daily.py
 │   ├── rss.py
+│   ├── signals.py
+│   ├── desk.py
+│   ├── editor.py
+│   ├── newsroom.py
+│   ├── process_daily.py
 │   ├── db.py
 │   ├── content.py
 │   ├── classifier.py
@@ -403,6 +334,7 @@ tech-digest/
 │   └── email.py
 │
 ├── config/
+│   ├── editor.md
 │   ├── sources.yaml
 │   ├── interests.yaml
 │   └── digest.yaml
@@ -412,6 +344,7 @@ tech-digest/
 ├── logs/
 ├── docs/
 │   ├── architecture.md
+│   ├── curation.md
 │   ├── relevance-scoring.md
 │   ├── operations.md
 │   └── roadmap.md
@@ -428,22 +361,20 @@ tech-digest/
 ```text
 periodic collection
         ↓
-SQLite metadata
+SQLite metadata and signals
         ↓
-daily classification of recent articles
+stories and shortlist
         ↓
-deterministic ranking
+AI editor
         ↓
-semantic deduplication
+labels for the finalists
         ↓
-top 8
+limits, five links
         ↓
 email delivery
 ```
 
-The daily processor selects articles primarily by publication time (`published_at`), falling back to `discovered_at` when no usable publication timestamp exists.
-
-This prevents the first import of a feed from treating historical entries as current news.
+News is dated by publication time (`published_at`), falling back to `discovered_at` when no usable publication timestamp exists. This prevents the first import of a feed from treating historical entries as current news. A link that keeps gaining votes stays eligible for up to four days.
 
 ## Running Locally
 
@@ -472,7 +403,7 @@ Collect feeds:
 python -m app.main
 ```
 
-Classify eligible articles:
+Choose the edition and label it:
 
 ```bash
 python -m app.process_daily
@@ -558,12 +489,12 @@ git diff --check
 The test suite covers the main pipeline behavior, including:
 
 - publication-window selection;
-- processing retries;
-- RSS excerpt fallback;
+- what the aggregators say and how it is merged;
+- grouping links into stories and weighing them;
+- the editor's answers, good and bad, and the fallback without it;
+- limits and deduplication;
 - metadata-only fallback;
 - deterministic scoring;
-- digest selection;
-- semantic deduplication;
 - subscriber lifecycle;
 - delivery behavior.
 
@@ -572,6 +503,7 @@ The test suite covers the main pipeline behavior, including:
 More details:
 
 - [Architecture](docs/architecture.md)
+- [Curation](docs/curation.md)
 - [Relevance Scoring](docs/relevance-scoring.md)
 - [Operations](docs/operations.md)
 - [Authorial notes](docs/editorial.md)
@@ -582,7 +514,7 @@ More details:
 
 Tech Digest is in production.
 
-The current pipeline performs periodic collection, daily classification, deterministic ranking, semantic deduplication, final digest selection, and email delivery.
+The current pipeline performs periodic collection, a daily choice by an AI editor, classification of the chosen links, and email delivery.
 
 The public version is intentionally small: one editorial profile, one daily edition, and a simple subscribe/unsubscribe flow.
 

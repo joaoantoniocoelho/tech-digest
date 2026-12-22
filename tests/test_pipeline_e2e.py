@@ -13,6 +13,8 @@ from unittest.mock import patch
 runpy.run_path(str(Path(__file__).with_name("_bootstrap.py")))
 
 from app import db
+from app.content import Page
+from app.newsroom import choose_finalists
 from app.pipeline import run_job_blocking
 from app.subscribers import subscribe_email
 
@@ -23,6 +25,8 @@ DATABASE_RELEASE = "PostgreSQL 19 ships a new open source query planner"
 MODEL_LAUNCH_REPEAT = "GPT-7 is here: what OpenAI's new model can do"
 GADGET_REVIEW = "Hands-on with the new Galaxy earbuds"
 OLD_STORY = "A story from last week"
+ESSAY = "What I learned from ten years of code review"
+VOTED_PAGE = "https://blog.example.org/code-review"
 
 # Raw Jev scores (0-2 per feature) the fake model returns for each title.
 FEATURE_SCORES = {
@@ -101,6 +105,45 @@ class FakeJev:
         return SimpleNamespace(scores=scores)
 
 
+class FakeEditor:
+    """Stands in for Workers AI: picks by title from the numbered list it receives."""
+
+    ORDER = (ESSAY, MODEL_LAUNCH, DATABASE_RELEASE)
+
+    def __init__(self):
+        self.lists = []
+
+    def ask(self, instructions, data, max_output_tokens, effort="low"):
+        if "Fechamento" in instructions:
+            return {"notas": [], "ordem": [1, 2, 3], "repetidas": []}
+
+        self.lists.append(data.split("Histórias de hoje:")[1])
+        numbers = {}
+
+        for line in self.lists[-1].splitlines():
+            if line.startswith("["):
+                number = int(line[1 : line.index("]")])
+            for title in self.ORDER:
+                if title in line:
+                    numbers.setdefault(title, number)
+
+        return {
+            "escolhas": [
+                {
+                    "historia": numbers[title],
+                    "link": "a",
+                    "mesma_de": [],
+                    "tipo": "leitura" if title == ESSAY else "noticia",
+                    "ia": title == MODEL_LAUNCH,
+                    "obrigatoria": False,
+                    "motivo": "teste",
+                }
+                for title in self.ORDER
+                if title in numbers
+            ]
+        }
+
+
 class FakeResend:
     def __init__(self):
         self.payloads = []
@@ -124,9 +167,21 @@ class DailyPipelineEndToEndTestCase(unittest.TestCase):
         root = Path(directory.name)
 
         sources = root / "sources.yaml"
-        sources.write_text(f"sources:\n  - name: Example tech\n    url: {FEED_URL}\n")
+        sources.write_text(
+            "signals:\n  hacker_news: true\n"
+            f"sources:\n  - name: Example tech\n    url: {FEED_URL}\n"
+        )
+        voted = {
+            "source": "blog.example.org",
+            "title": ESSAY,
+            "url": VOTED_PAGE,
+            "published_at": datetime.now(timezone.utc).isoformat(),
+            "feed_excerpt": None,
+            "signals": {"hn_points": 700, "hn_comments": 300},
+        }
 
         self.jev = FakeJev()
+        self.editor = FakeEditor()
         self.resend = FakeResend()
 
         def download_feed(name, url):
@@ -144,12 +199,11 @@ class DailyPipelineEndToEndTestCase(unittest.TestCase):
                 clear=True,
             ),
             patch.object(db, "DB_PATH", root / "digest.db"),
-            patch("app.main.Path", return_value=sources),
+            patch("app.newsroom.SOURCES_PATH", sources),
+            patch("app.main.read_hacker_news", return_value=[voted]),
             patch("app.rss._download_feed", side_effect=download_feed),
-            patch(
-                "app.processor.fetch_article_content",
-                side_effect=lambda url: f"Full article text from {url}. " * 20,
-            ),
+            patch("app.newsroom.choose_finalists", side_effect=self._choose),
+            patch("app.editor.ask_json", side_effect=self.editor.ask),
             patch("app.classifier._get_client", return_value=self.jev),
             patch("app.email.httpx.post", side_effect=self.resend.post),
         ]
@@ -159,6 +213,13 @@ class DailyPipelineEndToEndTestCase(unittest.TestCase):
 
         db.init_db()
         subscribe_email("reader@example.com")
+
+    @staticmethod
+    def _choose(*args):
+        def read(url):
+            return Page(text=f"Full article text from {url}. " * 20, language="en")
+
+        return choose_finalists(*args, read=read)
 
     def _run(self, job):
         with redirect_stdout(StringIO()):
@@ -171,45 +232,57 @@ class DailyPipelineEndToEndTestCase(unittest.TestCase):
                 (title,),
             ).fetchone()
 
-    def test_daily_pipeline_delivers_ranked_digest_by_email(self):
+    def test_daily_pipeline_delivers_the_editors_picks_by_email(self):
         self.assertEqual(self._run("collect"), "ok")
         self.assertEqual(self._run("process"), "ok")
         self.assertEqual(self._run("send"), "ok")
 
-        # Only articles inside the processing window reach the model.
-        self.assertCountEqual(
-            self.jev.classified_titles,
-            [MODEL_LAUNCH, DATABASE_RELEASE, MODEL_LAUNCH_REPEAT, GADGET_REVIEW],
-        )
+        # The editor sees today's stories; last week's is not one of them.
+        self.assertEqual(len(self.editor.lists), 1)
+        self.assertIn(GADGET_REVIEW, self.editor.lists[0])
+        self.assertNotIn(OLD_STORY, self.editor.lists[0])
         self.assertIsNone(self._article(OLD_STORY)["processed_at"])
-
-        scores = {title: self._article(title)["relevance_score"] for title in FEATURE_SCORES}
-        self.assertLess(scores[GADGET_REVIEW], 60)
-        selected = sorted(
-            [MODEL_LAUNCH, DATABASE_RELEASE],
-            key=lambda title: scores[title],
-            reverse=True,
-        )
 
         self.assertEqual(len(self.resend.payloads), 1)
         email = self.resend.payloads[0]
         self.assertEqual(email["to"], ["reader@example.com"])
-        self.assertEqual(email["subject"], f"destaque: {selected[0]} + 1 leitura")
+        # News names the email even with an essay first on the list.
+        self.assertEqual(email["subject"], MODEL_LAUNCH)
 
         for body in (email["html"], email["text"]):
-            self.assertIn(MODEL_LAUNCH, body)
-            self.assertIn(DATABASE_RELEASE, body)
+            self.assertLess(body.index(MODEL_LAUNCH), body.rindex(ESSAY))
+            self.assertLess(body.rindex(ESSAY), body.rindex(DATABASE_RELEASE))
             self.assertNotIn(MODEL_LAUNCH_REPEAT, body)
-            self.assertNotIn(GADGET_REVIEW, body)
             self.assertNotIn(OLD_STORY, body)
-            self.assertLess(body.index(selected[0]), body.index(selected[1]))
 
         self.assertIn("https://api.digest.example.com/unsubscribe/", email["text"])
 
-        self.assertIsNotNone(self._article(MODEL_LAUNCH)["delivered_at"])
-        self.assertIsNotNone(self._article(DATABASE_RELEASE)["delivered_at"])
+        for title in (MODEL_LAUNCH, ESSAY, DATABASE_RELEASE):
+            self.assertIsNotNone(self._article(title)["delivered_at"])
+            self.assertIsNotNone(self._article(title)["relevance_score"])
         self.assertIsNone(self._article(MODEL_LAUNCH_REPEAT)["delivered_at"])
-        self.assertIsNone(self._article(GADGET_REVIEW)["delivered_at"])
+
+    def test_editor_and_classifier_down_still_deliver_an_edition(self):
+        self._run("collect")
+
+        with (
+            patch("app.editor.ask_json", side_effect=RuntimeError("down")),
+            patch.object(self.jev, "system_one", side_effect=RuntimeError("down")),
+        ):
+            self._run("process")
+            self.assertEqual(self._run("send"), "ok")
+
+        email = self.resend.payloads[0]
+        # Without the editor the story people voted for comes first.
+        self.assertEqual(email["subject"], ESSAY)
+        self.assertIn(DATABASE_RELEASE, email["text"])
+
+    def test_send_plans_the_edition_when_the_process_job_did_not(self):
+        self._run("collect")
+
+        self.assertEqual(self._run("send"), "ok")
+
+        self.assertEqual(self.resend.payloads[0]["subject"], MODEL_LAUNCH)
 
     def test_next_cycle_does_not_resend_delivered_articles(self):
         for job in ("collect", "process", "send"):
