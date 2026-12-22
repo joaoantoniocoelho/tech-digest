@@ -201,6 +201,7 @@ Precisa de um tamanho maior ou de vetor? Peça o original ao João. Não redesen
 | Títulos | Inter Tight, peso 850, espaçamento apertado (`-0.035em`). O título da página inicial vai a 900 e `-0.045em` |
 | Nome da marca | Inter Tight, peso 900, em minúsculas, `-0.045em` |
 | Texto | IBM Plex Sans |
+| Texto nas imagens do X | Inter (`social/style.css`) |
 | Etiquetas pequenas | Monoespaçada do sistema, sobre verde-limão |
 | E-mail | Fonte do sistema (webfont não carrega no Gmail) |
 

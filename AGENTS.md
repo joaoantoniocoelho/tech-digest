@@ -44,6 +44,7 @@ Leia `docs/production.md` antes de qualquer ação em produção. Resumo:
 - `app/`: módulos planos por responsabilidade (`rss`, `signals`, `desk`, `editor`, `newsroom`, `content`, `classifier`, `scoring`, `digest`, `email`, `subscribers`, `server`, `scheduler`...). Entry points rodam com `python -m app.<modulo>`.
 - `app/db.py`: todo o acesso ao SQLite e o schema (`init_db`, migrações incrementais por coluna). Mudança aqui exige registro em `.harness/allow-schema`.
 - `config/`: guia do editor (`editor.md`), fontes, interesses (rótulos) e limites do digest.
+- `social/`: gerador das imagens para o X (`scripts/social`, HTML/CSS com Playwright). Não roda em produção nem publica nada. Uso em `docs/social.md`.
 - `tests/test_<modulo>.py`: um arquivo por módulo.
 - `typings/`: stubs locais para libs sem tipos (ex: `feedparser`). Prefira stub a `ignore_missing_imports`.
 - `docs/`: marca e voz (`brand.md`), produção de conteúdo (`content.md`), arquitetura, operações, produção (`production.md`), curadoria (`curation.md`), notas autorais (`editorial.md`), scoring e roadmap; mantenha atualizados quando o comportamento mudar.

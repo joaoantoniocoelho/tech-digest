@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Renders the images for X (docs/social.md), e.g.:
+#   scripts/social social/examples/news.json
+#   scripts/social --edition today
+#   echo '{"template": "news", ...}' | scripts/social -
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+python="$root/.venv/bin/python"
+[[ -x "$python" ]] || python=python3
+
+# PYTHONPATH instead of cd: file arguments stay relative to where the caller is.
+PYTHONPATH="$root" exec "$python" -m social.render "$@"
