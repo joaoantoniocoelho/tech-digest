@@ -146,6 +146,8 @@ Hoje é o perfil do João: o texto sai em nome dele, então vai como rascunho pa
 - **Carrossel de uma edição:** capa com a data e "o que aconteceu hoje", um quadro por link (título traduzido, fonte embaixo) e o último com o convite.
 - **Carrossel do produto, 3 quadros:** o problema, o que é (até cinco links, 7h, grátis, em português) e o convite.
 
+**Imagem para o X (1600×900):** não monte à mão. `scripts/social` gera notícia, dados e edição do dia; veja [social.md](social.md).
+
 Não use foto ou captura do site da fonte sem licença.
 
 Gere o texto sobre a imagem com a fonte de verdade (HTML, SVG ou editor), nunca pedindo a um modelo de imagem para escrever.

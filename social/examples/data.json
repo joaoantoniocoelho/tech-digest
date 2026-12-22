@@ -1,0 +1,28 @@
+{
+  "template": "data",
+  "category": "ferramentas para devs",
+  "title": "Git 2.98: apagar 100 branches cai de 6,6 s para 0,18 s",
+  "deck": "Push simulado (dry-run) contra um servidor com 100 mil refs.",
+  "source": "GitHub Engineering",
+  "date": "2026-12-21",
+  "chart": {
+    "unit": "s",
+    "note": "tempo em segundos. menos é melhor.",
+    "groups": [
+      {
+        "label": "mirror do repositório",
+        "rows": [
+          { "label": "antes", "value": 6.6 },
+          { "label": "depois", "value": 0.18, "highlight": true }
+        ]
+      },
+      {
+        "label": "cliente vazio",
+        "rows": [
+          { "label": "antes", "value": 2.5 },
+          { "label": "depois", "value": 0.15, "highlight": true }
+        ]
+      }
+    ]
+  }
+}

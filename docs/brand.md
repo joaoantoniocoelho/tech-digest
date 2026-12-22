@@ -109,7 +109,7 @@ Não ponha opinião na boca do João. Se o texto precisa dela, pergunte a ele.
 
 ### Forma
 
-- **Minúsculas** nos textos da marca: site, corpo do e-mail e posts, inclusive no começo da frase e em nome de empresa ou produto no meio do texto ("anúncios de empresas como openai, google e cloudflare"). Mantêm a grafia original: Brasília, siglas, títulos de notícia e o nome da fonte quando aparece como crédito ao lado do link ("The Verge · 21 dez").
+- **Minúsculas** nos textos da marca: site, corpo do e-mail e posts, inclusive no começo da frase e em nome de empresa ou produto no meio do texto ("anúncios de empresas como openai, google e cloudflare"). Mantêm a grafia original: Brasília, siglas, títulos de notícia e o nome da fonte quando aparece como crédito ao lado do link ("The Verge · 21 dez"). Nas imagens do X, manchete e fonte também vão em minúsculas; só as siglas ficam.
 - **Nas redes pessoais do João**, a caixa é escolha dele. O blog dele também é em minúsculas.
 - **Exceções com maiúscula:** o assunto do e-mail (é o título da notícia, cortado em 90 caracteres; nos e-mails de inscrição, "Boas-vindas ao Tech Digest") e o nome do remetente.
 - **Nas minúsculas, "ia" pode confundir** com o verbo ("ia sair"). Nas redes, escreva "IA", como na bio do X. O site usa "ia" no texto corrido e "IA" nos rótulos de assunto.
@@ -201,6 +201,7 @@ Precisa de um tamanho maior ou de vetor? Peça o original ao João. Não redesen
 | Títulos | Inter Tight, peso 850, espaçamento apertado (`-0.035em`). O título da página inicial vai a 900 e `-0.045em` |
 | Nome da marca | Inter Tight, peso 900, em minúsculas, `-0.045em` |
 | Texto | IBM Plex Sans |
+| Texto nas imagens do X | Inter (`social/style.css`) |
 | Etiquetas pequenas | Monoespaçada do sistema, sobre verde-limão |
 | E-mail | Fonte do sistema (webfont não carrega no Gmail) |
 
