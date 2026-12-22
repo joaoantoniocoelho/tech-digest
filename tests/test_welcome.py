@@ -12,8 +12,8 @@ runpy.run_path(str(Path(__file__).with_name("_bootstrap.py")))
 
 from app import db
 from app.digest import render_text_welcome
-from app.email import WELCOME_SUBJECT, render_html_welcome
-from app.welcome import send_welcome_email
+from app.email import CONFIRMATION_SUBJECT, WELCOME_SUBJECT, render_html_welcome
+from app.welcome import send_confirmation_email, send_welcome_email
 
 SENT_AT = datetime(
     2026,
@@ -199,9 +199,35 @@ class SendWelcomeEmailTestCase(unittest.TestCase):
         )
         logged = output.getvalue()
         self.assertIn("event=welcome_send status=ok", logged)
-        self.assertIn("articles=2", logged)
+        self.assertEqual(
+            kwargs["headers"],
+            {
+                "List-Unsubscribe": (
+                    "<https://api.digest.joaoac.com/unsubscribe/token-reader-welcome-1>"
+                ),
+                "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+            },
+        )
         self.assertNotIn("reader@example.com", logged)
         self.assertNotIn("token-reader-welcome-1", logged)
+
+    @patch("app.welcome.send_email", return_value={"id": "email_1"})
+    def test_confirmation_carries_only_the_confirm_link(self, send_email_mock):
+        with redirect_stdout(StringIO()) as output:
+            self.assertTrue(send_confirmation_email(self._subscriber()))
+
+        kwargs = send_email_mock.call_args.kwargs
+        link = "https://api.digest.joaoac.com/confirm/token-reader-welcome-1"
+        self.assertEqual(kwargs["to"], ["reader@example.com"])
+        self.assertEqual(kwargs["subject"], CONFIRMATION_SUBJECT)
+        self.assertIn(f'href="{link}"', kwargs["html_body"])
+        self.assertIn(link, kwargs["text"])
+        self.assertIn("não foi você?", kwargs["html_body"])
+        # Not a subscriber yet, so there is nothing to unsubscribe from.
+        self.assertNotIn("unsubscribe", kwargs["html_body"])
+        self.assertNotIn("headers", kwargs)
+        self.assertIn("event=confirmation_send status=ok", output.getvalue())
+        self.assertNotIn("token-reader-welcome-1", output.getvalue())
 
     @patch("app.welcome.send_email")
     @patch("app.welcome.get_latest_edition")

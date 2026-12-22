@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from app.db import get_connection
+from app.publication import api_url
 
 _LOCAL_PART = (
     r"[a-z0-9!#$%&'*+/=?^_`{|}~-]+"
@@ -104,10 +105,23 @@ def unsubscribe_url(token: str) -> str:
     return f"{public_base_url()}/unsubscribe/{token}"
 
 
+def one_click_unsubscribe_url(token: str) -> str:
+    # The site's page only answers a person; inboxes POST, and only the API takes that.
+    return f"{api_url()}/unsubscribe/{token}"
+
+
+def confirm_url(token: str) -> str:
+    return f"{api_url()}/confirm/{token}"
+
+
 def subscribe_email(
     raw_email,
     attribution: Attribution | None = None,
 ) -> dict | None:
+    """Record a signup as pending. Nothing is sent to it until the address is confirmed.
+
+    Returns who needs a confirmation email, or None when the address is already active.
+    """
     email = normalize_email(raw_email)
     attribution = attribution or Attribution()
     now = datetime.now(timezone.utc).isoformat()
@@ -140,7 +154,7 @@ def subscribe_email(
                     utm_medium,
                     utm_campaign
                 )
-                VALUES (?, 'active', ?, NULL, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, 'pending', ?, NULL, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     email,
@@ -154,16 +168,45 @@ def subscribe_email(
                     attribution.utm_campaign,
                 ),
             )
-            return {
-                "email": email,
-                "unsubscribe_token": token,
-                "action": "created",
-            }
+            return {"email": email, "unsubscribe_token": token}
+
+        if row["status"] == "active":
+            return None
 
         # Attribution and created_at are first-touch: they are written only
         # when the row is created, so repeat signups and reactivations never
-        # overwrite them.
-        if row["status"] != "active":
+        # overwrite them. unsubscribed_at stays until the confirmation, which
+        # is how a reactivation is told apart from a first signup.
+        connection.execute(
+            "UPDATE subscribers SET status = 'pending' WHERE id = ?",
+            (row["id"],),
+        )
+        return {"email": email, "unsubscribe_token": row["unsubscribe_token"]}
+
+
+def confirm_with_token(token: str) -> dict | None:
+    """Activate a pending signup. An old link never brings back someone who left."""
+    if _TOKEN_RE.fullmatch(token or "") is None:
+        return None
+
+    now = datetime.now(timezone.utc).isoformat()
+
+    with get_connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            """
+            SELECT id, email, status, unsubscribed_at
+            FROM subscribers
+            WHERE unsubscribe_token = ?
+            """,
+            (token,),
+        ).fetchone()
+
+        if row is None or row["status"] not in ("pending", "active"):
+            return None
+
+        action = "unchanged"
+        if row["status"] == "pending":
             connection.execute(
                 """
                 UPDATE subscribers
@@ -174,30 +217,53 @@ def subscribe_email(
                 """,
                 (now, row["id"]),
             )
-            return {
-                "email": email,
-                "unsubscribe_token": row["unsubscribe_token"],
-                "action": "reactivated",
-            }
+            action = "reactivated" if row["unsubscribed_at"] else "created"
 
-    return None
+        return {
+            "email": row["email"],
+            "unsubscribe_token": token,
+            "action": action,
+        }
 
 
-def token_is_known(token: str) -> bool:
+def subscriber_status(token: str) -> str | None:
     if _TOKEN_RE.fullmatch(token or "") is None:
-        return False
+        return None
 
     with get_connection() as connection:
         row = connection.execute(
-            """
-            SELECT 1
-            FROM subscribers
-            WHERE unsubscribe_token = ?
-            """,
+            "SELECT status FROM subscribers WHERE unsubscribe_token = ?",
             (token,),
         ).fetchone()
 
-    return row is not None
+    return row["status"] if row else None
+
+
+def stop_sending(raw_email, status: str) -> bool:
+    """Take an address the mail provider rejected (`bounced`, `complained`) off the list."""
+    if status not in ("bounced", "complained"):
+        raise ValueError("invalid status")
+
+    email = normalize_email(raw_email)
+    now = datetime.now(timezone.utc).isoformat()
+
+    with get_connection() as connection:
+        cursor = connection.execute(
+            """
+            UPDATE subscribers
+            SET status = ?,
+                unsubscribed_at = ?
+            WHERE email = ?
+              AND status IN ('pending', 'active')
+            """,
+            (status, now, email),
+        )
+
+    return cursor.rowcount > 0
+
+
+def token_is_known(token: str) -> bool:
+    return subscriber_status(token) is not None
 
 
 def unsubscribe_with_token(token: str) -> dict | None:

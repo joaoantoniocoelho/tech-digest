@@ -18,6 +18,7 @@ Python 3.12, stdlib-first (`http.server`, `sqlite3`, `unittest`), deps em `requi
 - **Nota autoral** (`app.notes`, opcional): texto escrito pelo autor que abre uma edição. Só entra se estiver `approved`; sai uma única vez. O `url` é opcional (comentário curto sem post). Fluxo em `docs/editorial.md`.
 - **Agendador** (`app/scheduler.py`): roda dentro do processo da API, horário de Brasília; cada slot roda uma vez (`job_runs`) e um job por vez (`pipeline_lock`).
 - **Site:** `digest.joaoac.com` fica no repo `joaoac.com` (pasta `digest/`) e consome `POST /subscribe`, `GET /digests`, `GET /digests/<data>` e `/unsubscribe/<token>` desta API.
+- **Inscrição:** `POST /subscribe` deixa o endereço `pending` e manda um e-mail; só o botão de `/confirm/<token>` ativa. `POST /webhooks/resend` tira da lista quem dá bounce permanente ou marca spam (`app/webhooks.py`). Só `active` recebe.
 
 ## Produção (para agents)
 Leia `docs/production.md` antes de qualquer ação em produção. Resumo:

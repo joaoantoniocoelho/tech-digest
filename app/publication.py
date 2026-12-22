@@ -6,11 +6,16 @@ from app.db import list_public_editions
 from app.log import log_event, redact_text
 
 DEFAULT_SITE_URL = "https://digest.joaoac.com"
+DEFAULT_API_URL = "https://api.digest.joaoac.com"
 REVALIDATION_ATTEMPTS = 3
 
 
 def site_url() -> str:
     return os.getenv("DIGEST_SITE_URL", DEFAULT_SITE_URL).rstrip("/")
+
+
+def api_url() -> str:
+    return os.getenv("DIGEST_API_URL", DEFAULT_API_URL).rstrip("/")
 
 
 def revalidate_published_edition() -> bool:

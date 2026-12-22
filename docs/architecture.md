@@ -290,6 +290,10 @@ The HTML email mirrors the sample on digest.joaoac.com: same colors, lowercase c
 
 Delivery goes through Resend (`digest.joaoac.com`). The digest is built once, then sent separately to each active subscriber with that subscriber's unsubscribe link. Articles are marked delivered when at least one send succeeds. `send_digest` does not call Telegram.
 
+- **Retry.** A timeout, a `5xx` or the per-second limit sends that reader to the next round: 5 s, 60 s and 300 s later. An exhausted quota, an invalid address or a refused key is final. The welcome and confirmation emails retry twice, within seconds.
+- **No duplicates.** Every attempt carries an `Idempotency-Key` made of the edition date and a hash of the reader's token. Resend keeps it for 24 hours, so running the job again on the same day never sends the edition twice to the same reader; a different edition for the same date is refused with `409`.
+- **Inbox unsubscribe.** Editions and welcome emails carry `List-Unsubscribe` and `List-Unsubscribe-Post` (RFC 8058). The inbox POSTs to `DIGEST_API_URL/unsubscribe/<token>`: the footer link goes to the site, whose page only answers a person.
+
 ### Translated headlines
 
 Implemented in `app/translation.py`, off unless `DIGEST_TRANSLATE=1`. The editor picks the edition; this step only rewrites the headline the reader sees. Right before the fan-out, `send_digest` makes one non-streaming call to Cloudflare Workers AI (`@cf/openai/gpt-oss-120b`, Responses API, low reasoning effort, temperature 0.2) with the id and the title of each selected article, at most five. The answer fills `title_pt_br` in `articles`, so every subscriber, the public API, the archive and the welcome email reuse the same text. The original `title` is never replaced.
@@ -308,9 +312,21 @@ At send time the oldest approved note is attached to the digest, as a section af
 
 `GET /digests/<date>` returns the edition's sent note in `note` (`null` when there is none). There is no HTTP route to create or approve notes: `python -m app.notes` writes to the database directly, so it runs on the server.
 
-`app/telegram.py` and `app/notify.py` send operator alerts to `TELEGRAM_CHAT_ID` when the bot token is configured: collect, classification, digest send, subscribe, and unsubscribe. Alerts are best-effort and omit full email addresses.
+`app/telegram.py` and `app/notify.py` send operator alerts to `TELEGRAM_CHAT_ID` when the bot token is configured: collect, classification, digest send, confirmed signup, unsubscribe, and removal by bounce or complaint. Alerts are best-effort and omit full email addresses.
 
-Subscribers live in the same SQLite database (`subscribers`). `POST /subscribe` activates an address, including one that had unsubscribed. The request may carry optional attribution (`acquisition_source` from `?ref=`, `acquisition_url`, `utm_source`, `utm_medium`, `utm_campaign`), normalized by `normalize_attribution` in `app/subscribers.py` and stored in nullable columns of the same name. The frontend sends `acquisition_source=direct` when the visit has neither `ref` nor UTM parameters, so `NULL` means pre-tracking or a UTM-only visit. Attribution and `created_at` (the signup date) are first-touch: written only on insert, never on repeat subscriptions or reactivation. `subscribed_at` is the latest activation and is reset on reactivation; `init_db` backfills a missing `created_at` from `subscribed_at`. The JSON body limit is 8192 bytes. When an address becomes active, a background thread sends a welcome email (`app/welcome.py`) with the latest delivered edition: the articles sharing the most recent `delivered_at`. If nothing has been delivered yet, the email says the first edition is coming. Repeat subscriptions of an active address send nothing, and a failed welcome send is logged as `welcome_send` without affecting the subscribe response. `GET /unsubscribe/<token>` only shows a confirmation page; `POST` performs the unsubscribe, so mail clients that prefetch links do not remove people.
+Subscribers live in the same SQLite database (`subscribers`). `status` is one of:
+
+| Status | Meaning | Receives editions |
+| --- | --- | --- |
+| `pending` | signed up, not confirmed yet | no |
+| `active` | confirmed, or subscribed before the confirmation existed | yes |
+| `unsubscribed` | left by the link or the inbox button | no |
+| `bounced` | permanent bounce, or on Resend's suppression list | no |
+| `complained` | marked the digest as spam | no |
+
+`POST /subscribe` makes any address that is not active `pending` and emails it a confirmation link. `GET /confirm/<token>` shows a button and `POST` activates. Only a `pending` address can be confirmed, so an old link never brings back someone who left. `POST /webhooks/resend` (`app/webhooks.py`) checks the Svix signature and moves an address to `bounced` or `complained`; temporary bounces and emails from other senders in the Resend account are ignored.
+
+The signup request may carry optional attribution (`acquisition_source` from `?ref=`, `acquisition_url`, `utm_source`, `utm_medium`, `utm_campaign`), normalized by `normalize_attribution` in `app/subscribers.py` and stored in nullable columns of the same name. The frontend sends `acquisition_source=direct` when the visit has neither `ref` nor UTM parameters, so `NULL` means pre-tracking or a UTM-only visit. Attribution and `created_at` (the signup date) are first-touch: written only on insert, never on repeat subscriptions or reactivation. `subscribed_at` is the latest activation and is reset on reactivation; `init_db` backfills a missing `created_at` from `subscribed_at`. The JSON body limit is 8192 bytes. When an address is confirmed, a background thread sends a welcome email (`app/welcome.py`) with the latest delivered edition: the articles sharing the most recent `delivered_at`. If nothing has been delivered yet, the email says the first edition is coming. Repeat subscriptions of an active address send nothing, and a failed welcome send is logged as `welcome_send` without affecting the subscribe response. `GET /unsubscribe/<token>` only shows a confirmation page; `POST` performs the unsubscribe, so mail clients that prefetch links do not remove people.
 
 ## Docker
 
@@ -331,7 +347,7 @@ The database path is `DIGEST_DB_PATH`. It defaults to `data/digest.db`.
 
 Compose loads `.env` and uses normal Docker networking. It does not use `network_mode: host` and does not talk to a local Ollama instance.
 
-The editor and the translation require outbound HTTPS to `api.cloudflare.com`, and classification to `api.typesafe.ai`. Logs redact API keys, the Telegram bot token, job tokens, email addresses, and unsubscribe tokens.
+The editor and the translation require outbound HTTPS to `api.cloudflare.com`, and classification to `api.typesafe.ai`. Logs redact API keys, the Telegram bot token, job tokens, the Resend webhook secret, email addresses, and unsubscribe and confirmation tokens.
 
 ## Scheduling
 

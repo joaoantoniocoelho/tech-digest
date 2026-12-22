@@ -1,3 +1,5 @@
+import hashlib
+import time
 from datetime import datetime
 
 from app.db import get_pending_note, get_plan, init_db, mark_articles_delivered, mark_note_sent
@@ -7,7 +9,9 @@ from app.digest import (
     render_text_digest,
 )
 from app.email import (
+    EmailSendError,
     digest_subject,
+    one_click_headers,
     render_html_digest,
     send_email,
 )
@@ -17,11 +21,21 @@ from app.publication import revalidate_published_edition
 from app.share import edition_date
 from app.subscribers import (
     list_active_subscribers,
+    one_click_unsubscribe_url,
     unsubscribe_url,
 )
 from app.translation import enrich
 
 # from app.telegram import send_message
+
+# Seconds before each new round over the subscribers whose send failed for a passing reason.
+# Rounds, not long waits per person, so an outage never holds up the ones who can be reached.
+ROUND_WAITS = (5, 60, 300)
+
+
+def _idempotency_key(edition: str, token: str) -> str:
+    # Derived from the token, not the row id: ids repeat in a development database.
+    return f"digest/{edition}/{hashlib.sha256(token.encode()).hexdigest()[:32]}"
 
 
 def _ensure_plan() -> None:
@@ -82,53 +96,74 @@ def send_daily_digest() -> dict:
 
     if note:
         digest = {**digest, "note": note}
+    edition = edition_date(sent_at)
     sent = 0
     failed = 0
 
-    for subscriber in subscribers:
-        recipient = redact_email(subscriber["email"])
-        link = unsubscribe_url(subscriber["unsubscribe_token"])
-        try:
-            # send_message(message)
-            result = send_email(
-                subject=subject,
-                html_body=render_html_digest(
-                    digest=digest,
-                    show_score=show_score,
-                    show_topics=show_topics,
-                    sent_at=sent_at,
-                    unsubscribe_url=link,
-                ),
-                text=render_text_digest(
-                    digest=digest,
-                    show_score=show_score,
-                    show_topics=show_topics,
-                    sent_at=sent_at,
-                    unsubscribe_url=link,
-                ),
-                to=[subscriber["email"]],
-            )
-        except Exception as error:
-            failed += 1
+    def deliver(subscriber: dict) -> dict:
+        token = subscriber["unsubscribe_token"]
+        link = unsubscribe_url(token)
+        # send_message(message)
+        return send_email(
+            subject=subject,
+            html_body=render_html_digest(
+                digest=digest,
+                show_score=show_score,
+                show_topics=show_topics,
+                sent_at=sent_at,
+                unsubscribe_url=link,
+            ),
+            text=render_text_digest(
+                digest=digest,
+                show_score=show_score,
+                show_topics=show_topics,
+                sent_at=sent_at,
+                unsubscribe_url=link,
+            ),
+            to=[subscriber["email"]],
+            headers=one_click_headers(one_click_unsubscribe_url(token)),
+            idempotency_key=_idempotency_key(edition, token),
+            retry_waits=(),
+        )
+
+    pending = subscribers
+    for wait in (*ROUND_WAITS, None):
+        retry = []
+
+        for subscriber in pending:
+            recipient = redact_email(subscriber["email"])
+            try:
+                result = deliver(subscriber)
+            except Exception as error:
+                again = wait is not None and isinstance(error, EmailSendError) and error.retryable
+                if again:
+                    retry.append(subscriber)
+                else:
+                    failed += 1
+                log_event(
+                    "email_send",
+                    status="retry" if again else "error",
+                    recipient=recipient,
+                    error=redact_text(f"{type(error).__name__}: {error}"),
+                )
+                continue
+
+            sent += 1
             log_event(
                 "email_send",
-                status="error",
+                status="ok",
                 recipient=recipient,
-                error=redact_text(f"{type(error).__name__}: {error}"),
+                resend_id=result.get("id", ""),
             )
-            continue
+            # Publish right after the first successful send: the email links to the
+            # public edition, which 404s until the articles are marked delivered.
+            if sent == 1:
+                _publish_edition(articles, note, sent_at)
 
-        sent += 1
-        log_event(
-            "email_send",
-            status="ok",
-            recipient=recipient,
-            resend_id=result.get("id", ""),
-        )
-        # Publish right after the first successful send: the email links to the
-        # public edition, which 404s until the articles are marked delivered.
-        if sent == 1:
-            _publish_edition(articles, note, sent_at)
+        pending = retry
+        if not pending or wait is None:
+            break
+        time.sleep(wait)
 
     summary["sent"] = sent
     summary["failed_sends"] = failed

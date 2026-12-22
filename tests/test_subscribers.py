@@ -10,11 +10,16 @@ runpy.run_path(str(Path(__file__).with_name("_bootstrap.py")))
 from app import db
 from app.subscribers import (
     Attribution,
+    confirm_url,
+    confirm_with_token,
     list_active_subscribers,
     normalize_attribution,
     normalize_email,
+    one_click_unsubscribe_url,
+    stop_sending,
     subscribe_email,
     token_is_known,
+    unsubscribe_url,
     unsubscribe_with_token,
 )
 
@@ -47,59 +52,61 @@ class TemporaryDbTestCase(unittest.TestCase):
             ).fetchone()
 
 
+def _activate(email="reader@example.com", attribution=None):
+    """Sign up and confirm, as a reader does."""
+    signup = subscribe_email(email, attribution)
+    return confirm_with_token(signup["unsubscribe_token"])
+
+
 class SubscriberStoreTestCase(TemporaryDbTestCase):
-    def test_new_subscribe_is_active(self):
-        subscribe_email("  Reader@Example.com ")
+    def test_signup_waits_for_the_confirmation(self):
+        signup = subscribe_email("  Reader@Example.com ")
         row = self._row()
-        self.assertEqual(row["email"], "reader@example.com")
+        self.assertEqual(row["status"], "pending")
+        self.assertGreaterEqual(len(row["unsubscribe_token"]), 20)
+        self.assertEqual(
+            signup,
+            {"email": "reader@example.com", "unsubscribe_token": row["unsubscribe_token"]},
+        )
+        self.assertEqual(list_active_subscribers(), [])
+
+        # Asking again before confirming sends the same link again.
+        self.assertEqual(subscribe_email("reader@example.com"), signup)
+
+    def test_confirmation_activates_once(self):
+        self.assertEqual(_activate()["action"], "created")
+        row = self._row()
         self.assertEqual(row["status"], "active")
         self.assertIsNone(row["unsubscribed_at"])
-        self.assertGreaterEqual(len(row["unsubscribe_token"]), 20)
         self.assertEqual(len(list_active_subscribers()), 1)
 
-    def test_subscribe_reports_only_new_activations(self):
-        created = subscribe_email("reader@example.com")
-        token = self._row()["unsubscribe_token"]
-        self.assertEqual(
-            created,
-            {
-                "email": "reader@example.com",
-                "unsubscribe_token": token,
-                "action": "created",
-            },
-        )
-        self.assertIsNone(subscribe_email("reader@example.com"))
-        unsubscribe_with_token(token)
-        self.assertEqual(
-            subscribe_email("reader@example.com"),
-            {
-                "email": "reader@example.com",
-                "unsubscribe_token": token,
-                "action": "reactivated",
-            },
-        )
+        again = confirm_with_token(row["unsubscribe_token"])
+        self.assertEqual(again["action"], "unchanged")
+        self.assertEqual(self._row()["subscribed_at"], row["subscribed_at"])
 
-    def test_duplicate_subscribe_stays_successful_and_stable(self):
-        subscribe_email("reader@example.com")
+    def test_active_address_stays_as_it_is_on_a_new_signup(self):
+        _activate()
         original = self._row()
-        subscribe_email("READER@example.com")
-        again = self._row()
-        self.assertEqual(again["unsubscribe_token"], original["unsubscribe_token"])
-        self.assertEqual(again["subscribed_at"], original["subscribed_at"])
-        self.assertEqual(again["status"], "active")
+        self.assertIsNone(subscribe_email("READER@example.com"))
+        self.assertEqual(tuple(self._row()), tuple(original))
         with db.get_connection() as connection:
             count = connection.execute("SELECT COUNT(*) FROM subscribers").fetchone()[0]
         self.assertEqual(count, 1)
 
     def test_unsubscribe_and_resubscribe(self):
-        subscribe_email("reader@example.com")
+        _activate()
         token = self._row()["unsubscribe_token"]
         self.assertTrue(unsubscribe_with_token(token))
         self.assertEqual(self._row()["status"], "unsubscribed")
         self.assertIsNotNone(self._row()["unsubscribed_at"])
         self.assertEqual(list_active_subscribers(), [])
         self.assertTrue(unsubscribe_with_token(token))
-        subscribe_email("reader@example.com")
+
+        # The old confirmation link is still in the inbox and must not undo this.
+        self.assertIsNone(confirm_with_token(token))
+        self.assertEqual(self._row()["status"], "unsubscribed")
+
+        self.assertEqual(_activate()["action"], "reactivated")
         restored = self._row()
         self.assertEqual(restored["status"], "active")
         self.assertIsNone(restored["unsubscribed_at"])
@@ -107,13 +114,45 @@ class SubscriberStoreTestCase(TemporaryDbTestCase):
         self.assertEqual(len(list_active_subscribers()), 1)
 
     def test_invalid_token_changes_nothing(self):
-        subscribe_email("reader@example.com")
+        _activate()
         token = self._row()["unsubscribe_token"]
         self.assertFalse(unsubscribe_with_token("not-a-valid-token"))
         self.assertFalse(unsubscribe_with_token(token + "x"))
+        self.assertIsNone(confirm_with_token(token + "x"))
+        self.assertIsNone(confirm_with_token("../" + token))
         self.assertFalse(token_is_known("../" + token))
         self.assertEqual(self._row()["status"], "active")
         self.assertIsNone(self._row()["unsubscribed_at"])
+
+    def test_rejected_address_leaves_the_list_until_a_new_confirmation(self):
+        for status in ("bounced", "complained"):
+            with self.subTest(status=status):
+                _activate()
+                self.assertTrue(stop_sending("Reader@example.com", status))
+                self.assertEqual(self._row()["status"], status)
+                self.assertEqual(list_active_subscribers(), [])
+                self.assertFalse(stop_sending("reader@example.com", status))
+                self.assertIsNone(confirm_with_token(self._row()["unsubscribe_token"]))
+        self.assertFalse(stop_sending("stranger@example.com", "bounced"))
+        with self.assertRaises(ValueError):
+            stop_sending("reader@example.com", "active")
+
+    def test_a_late_bounce_does_not_rewrite_an_unsubscribe(self):
+        _activate()
+        unsubscribe_with_token(self._row()["unsubscribe_token"])
+        self.assertFalse(stop_sending("reader@example.com", "bounced"))
+        self.assertEqual(self._row()["status"], "unsubscribed")
+
+    def test_links_go_to_the_api_or_the_site(self):
+        with patch.dict(
+            "os.environ",
+            {"PUBLIC_BASE_URL": "https://digest.example", "DIGEST_API_URL": "https://api.example/"},
+        ):
+            self.assertEqual(unsubscribe_url("tok"), "https://digest.example/unsubscribe/tok")
+            self.assertEqual(
+                one_click_unsubscribe_url("tok"), "https://api.example/unsubscribe/tok"
+            )
+            self.assertEqual(confirm_url("tok"), "https://api.example/confirm/tok")
 
     def test_invalid_email_is_rejected(self):
         for value in ("", "   ", "reader", "reader@", "a@b", "a b@example.com", None, 12):
@@ -172,8 +211,7 @@ class SubscriberAttributionTestCase(TemporaryDbTestCase):
         )
 
     def test_subscriber_without_attribution_stores_nulls(self):
-        created = subscribe_email("reader@example.com")
-        self.assertEqual(created["action"], "created")
+        self.assertEqual(_activate()["action"], "created")
         self.assertEqual(
             self._attribution(),
             {column: None for column in ATTRIBUTION_COLUMNS},
@@ -181,10 +219,7 @@ class SubscriberAttributionTestCase(TemporaryDbTestCase):
         self.assertIsNotNone(self._row()["subscribed_at"])
 
     def test_first_touch_attribution_survives_repeat_and_reactivation(self):
-        subscribe_email(
-            "reader@example.com",
-            Attribution(acquisition_source="x", utm_campaign="first"),
-        )
+        _activate(attribution=Attribution(acquisition_source="x", utm_campaign="first"))
         later = Attribution(
             acquisition_source="linkedin",
             acquisition_url="https://joaoac.com/digest?ref=linkedin",
@@ -194,8 +229,7 @@ class SubscriberAttributionTestCase(TemporaryDbTestCase):
         )
         self.assertIsNone(subscribe_email("reader@example.com", later))
         unsubscribe_with_token(self._row()["unsubscribe_token"])
-        reactivated = subscribe_email("reader@example.com", later)
-        self.assertEqual(reactivated["action"], "reactivated")
+        self.assertEqual(_activate(attribution=later)["action"], "reactivated")
         self.assertEqual(
             self._attribution(),
             {
@@ -221,7 +255,7 @@ class SubscriberAttributionTestCase(TemporaryDbTestCase):
         self.assertEqual(created_at, self._row()["subscribed_at"])
 
     def test_created_at_is_kept_on_repeat_and_reactivation(self):
-        subscribe_email("reader@example.com")
+        _activate()
         original = "2026-01-01T00:00:00+00:00"
         with db.get_connection() as connection:
             connection.execute(
@@ -231,7 +265,7 @@ class SubscriberAttributionTestCase(TemporaryDbTestCase):
         subscribe_email("reader@example.com")
         self.assertEqual(self._created_at(), original)
         unsubscribe_with_token(self._row()["unsubscribe_token"])
-        self.assertEqual(subscribe_email("reader@example.com")["action"], "reactivated")
+        self.assertEqual(_activate()["action"], "reactivated")
         self.assertEqual(self._created_at(), original)
         self.assertNotEqual(self._row()["subscribed_at"], original)
 

@@ -20,16 +20,21 @@ from app.db import (
 from app.log import log_event, redact_text
 from app.notify import notify_subscriber
 from app.pipeline import start_job
+from app.publication import site_url
 from app.scheduler import Scheduler
 from app.subscribers import (
+    confirm_with_token,
     normalize_attribution,
     subscribe_email,
+    subscriber_status,
     token_is_known,
     unsubscribe_with_token,
 )
-from app.welcome import queue_welcome_email
+from app.webhooks import handle_event, signature_is_valid, webhook_secret
+from app.welcome import queue_confirmation_email, queue_welcome_email
 
 MAX_BODY_BYTES = 8192
+MAX_WEBHOOK_BYTES = 65536
 EDITIONS_PAGE_SIZE = 20
 # Bounds the SQLite OFFSET; far beyond any realistic archive (20 editions/page).
 MAX_EDITIONS_PAGE = 100_000
@@ -86,6 +91,8 @@ class RateLimiter:
 
 
 rate_limiter = RateLimiter()
+# Per address: nobody can fill someone else's inbox by typing it in the form again and again.
+confirmation_limiter = RateLimiter(limit=3, window_seconds=86400, global_limit=1000)
 
 
 def allowed_origins() -> set[str]:
@@ -126,35 +133,62 @@ def _database_ok() -> bool:
         return False
 
 
-def _page(title: str, message: str, token: str | None = None) -> str:
-    form = ""
-    if token:
-        action = html.escape(f"/unsubscribe/{token}", quote=True)
-        form = (
-            f'<form method="post" action="{action}">'
-            '<button type="submit" style="background:#c4fa45;color:#080808;'
-            'padding:12px 18px;border:0;border-radius:8px;">cancelar inscrição</button>'
-            "</form>"
-        )
+def _page(
+    title: str,
+    message: str,
+    action: str | None = None,
+    button: str = "",
+) -> str:
+    # Same look as the emails that link here (app/email.py).
+    control = (
+        f'<form method="post" action="{html.escape(action, quote=True)}">'
+        f'<button type="submit">{html.escape(button)}</button></form>'
+        if action
+        else f'<a href="{html.escape(site_url(), quote=True)}/">ir para o tech digest</a>'
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title)}</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>{html.escape(title)} · tech digest</title>
+<style>
+body {{ margin:0; background:#f5f5f7; color:#1d1d1f; font-family:-apple-system, \
+BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; }}
+main {{ box-sizing:border-box; width:min(520px, calc(100% - 32px)); margin:96px auto; \
+padding:48px clamp(24px, 6vw, 48px); background:linear-gradient(#c4fa45 8px, #fff 8px); \
+border-radius:14px; text-align:center; }}
+.brand {{ font-size:20px; font-weight:800; letter-spacing:-0.04em; }}
+h1 {{ margin:28px 0 12px; font-size:32px; line-height:1.15; letter-spacing:-0.03em; }}
+p {{ margin:0 0 28px; color:#424245; font-size:17px; line-height:1.5; }}
+form {{ margin:0; }}
+button {{ min-height:48px; padding:0 26px; border:0; border-radius:999px; \
+background:#c4fa45; color:#1d1d1f; font-family:inherit; font-size:17px; font-weight:700; \
+cursor:pointer; }}
+button:focus-visible, a:focus-visible {{ outline:2px solid #1d1d1f; outline-offset:3px; }}
+a {{ color:#1d1d1f; font-weight:700; text-underline-offset:3px; }}
+</style>
 </head>
-<body style="margin:0;background:#f5f5f7;color:#1d1d1f;font-family:sans-serif;">
-<main style="max-width:32rem;margin:4rem auto;padding:0 1.25rem;">
-<p style="letter-spacing:0.14em;background:#c4fa45;display:inline-block;\
-padding:6px;font-weight:900;">tech digest</p>
-<h1 style="font-weight:600;">{html.escape(title)}</h1>
-<p style="color:#424245;line-height:1.5;">{html.escape(message)}</p>
-{form}
+<body>
+<main>
+<div class="brand">tech digest</div>
+<h1>{html.escape(title)}</h1>
+<p>{html.escape(message)}</p>
+{control}
 </main>
 </body>
 </html>
 """
+
+
+def _confirmed_page() -> str:
+    return _page(
+        "inscrição confirmada",
+        "pronto. a próxima edição chega às 7h de Brasília.",
+    )
 
 
 class DigestHandler(BaseHTTPRequestHandler):
@@ -227,17 +261,13 @@ class DigestHandler(BaseHTTPRequestHandler):
             self._reply(200, edition)
             return
 
-        if path.startswith("/unsubscribe/"):
-            token = path.removeprefix("/unsubscribe/")
-            if "/" in token or not token:
-                self._reply(404, {"ok": False})
-                return
-            if method == "GET":
-                self._unsubscribe_page(token)
-                return
-            if method == "POST":
-                self._unsubscribe(token)
-                return
+        if path.startswith(("/unsubscribe/", "/confirm/")):
+            self._route_token_page(method, path)
+            return
+
+        if path == "/webhooks/resend" and method == "POST":
+            self._resend_event()
+            return
 
         if path.startswith("/jobs/"):
             job = path.removeprefix("/jobs/")
@@ -246,6 +276,20 @@ class DigestHandler(BaseHTTPRequestHandler):
                 return
 
         self._reply(404, {"ok": False})
+
+    def _route_token_page(self, method: str, path: str) -> None:
+        _, page, token = path.split("/", 2)
+        handlers = {
+            ("GET", "unsubscribe"): self._unsubscribe_page,
+            ("POST", "unsubscribe"): self._unsubscribe,
+            ("GET", "confirm"): self._confirm_page,
+            ("POST", "confirm"): self._confirm,
+        }
+        handler = handlers.get((method, page))
+        if handler is None or "/" in token:
+            self._reply(404, {"ok": False})
+            return
+        handler(token)
 
     def _list_editions(self) -> None:
         page = self._requested_page()
@@ -301,9 +345,78 @@ class DigestHandler(BaseHTTPRequestHandler):
             return
 
         self._reply(200, {"ok": True})
-        if subscriber:
+        # Same answer either way, so the form never tells who is already subscribed.
+        if subscriber and confirmation_limiter.allow(subscriber["email"]):
+            queue_confirmation_email(subscriber)
+
+    def _reply_page(self, status: int, page: str) -> None:
+        self._reply(status, page, content_type="text/html; charset=utf-8")
+
+    def _invalid_confirmation(self) -> None:
+        self._reply_page(
+            404,
+            _page(
+                "link inválido",
+                "este link de confirmação não vale mais. faça a inscrição de novo no site.",
+            ),
+        )
+
+    # The link opens a page and the button confirms: scanners that open every link in an
+    # email must not be able to confirm on someone's behalf.
+    def _confirm_page(self, token: str) -> None:
+        status = subscriber_status(token)
+        if status == "active":
+            self._reply_page(200, _confirmed_page())
+            return
+        if status != "pending":
+            self._invalid_confirmation()
+            return
+
+        self._reply_page(
+            200,
+            _page(
+                "falta só confirmar",
+                "confirme para receber o tech digest todo dia às 7h de Brasília.",
+                action=f"/confirm/{token}",
+                button="confirmar inscrição",
+            ),
+        )
+
+    def _confirm(self, token: str) -> None:
+        self._drain_body()
+        subscriber = confirm_with_token(token)
+        if not subscriber:
+            self._invalid_confirmation()
+            return
+
+        self._reply_page(200, _confirmed_page())
+        if subscriber["action"] != "unchanged":
             notify_subscriber(subscriber["action"], subscriber["email"])
             queue_welcome_email(subscriber)
+
+    def _resend_event(self) -> None:
+        secret = webhook_secret()
+        if not secret:
+            self._reply(404, {"ok": False})
+            return
+
+        body = self._read_body(MAX_WEBHOOK_BYTES)
+        if body is None:
+            self._reply(413, {"ok": False})
+            return
+        if not signature_is_valid(secret, dict(self.headers.items()), body):
+            self._reply(401, {"ok": False})
+            return
+
+        try:
+            changed = handle_event(body)
+        except ValueError:
+            self._reply(400, {"ok": False})
+            return
+
+        self._reply(200, {"ok": True})
+        for status, email in changed:
+            notify_subscriber(status, email)
 
     def _unsubscribe_page(self, token: str) -> None:
         if not token_is_known(token):
@@ -322,12 +435,15 @@ class DigestHandler(BaseHTTPRequestHandler):
             _page(
                 "cancelar inscrição",
                 "confirme se quer parar de receber o tech digest.",
-                token=token,
+                action=f"/unsubscribe/{token}",
+                button="cancelar inscrição",
             ),
             content_type="text/html; charset=utf-8",
         )
 
     def _unsubscribe(self, token: str) -> None:
+        # Also the inbox's one-click button, which POSTs a small form (RFC 8058).
+        self._drain_body()
         result = unsubscribe_with_token(token)
         if not result:
             self._reply(
@@ -371,6 +487,19 @@ class DigestHandler(BaseHTTPRequestHandler):
             return
 
         self._reply(202, {"ok": True, "job": job})
+
+    def _read_body(self, limit: int) -> bytes | None:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None
+        if not 0 <= length <= limit:
+            return None
+        return self.rfile.read(length)
+
+    def _drain_body(self) -> None:
+        # Closing a connection with unread bytes resets it, and the client may lose the answer.
+        self._read_body(MAX_BODY_BYTES)
 
     def _read_json(self):
         raw_length = self.headers.get("Content-Length")
@@ -454,8 +583,9 @@ class DigestHandler(BaseHTTPRequestHandler):
 
     def _access(self, status: int) -> None:
         path = self._request_path()
-        if path.startswith("/unsubscribe/"):
-            path = "/unsubscribe"
+        for page in ("/unsubscribe", "/confirm"):
+            if path.startswith(f"{page}/"):
+                path = page
         log_event(
             "http",
             method=self.command,
