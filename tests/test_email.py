@@ -99,7 +99,9 @@ class RenderHtmlDigestTestCase(unittest.TestCase):
             html,
         )
         self.assertIn('href="https://x.com/techdigestbr"', html)
-        self.assertIn('href="https://joaoac.com"', html)
+        self.assertIn('href="https://digest.joaoac.com"', html)
+        self.assertNotIn('href="https://joaoac.com"', html)
+        self.assertNotIn("x.com/joao", html)
         self.assertNotIn("unsubscribe", html)
 
     def test_light_only_without_dark_styles(self):
