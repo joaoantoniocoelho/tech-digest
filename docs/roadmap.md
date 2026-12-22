@@ -45,7 +45,7 @@ Production is one container on a VPS: the HTTP API and scheduler share one SQLit
 
 ## Public Newsletter
 
-The public digest is the same edition for every subscriber. Signup is `POST /subscribe` with no account, double opt-in, or per-person preferences. New subscribers get a welcome email with the latest edition.
+The public digest is the same edition for every subscriber. Signup is `POST /subscribe`, confirmed by email (double opt-in), with no account or per-person preferences. Confirmed subscribers get a welcome email with the latest edition.
 
 The public version should still avoid reproducing original article content.
 

@@ -12,8 +12,8 @@ from unittest.mock import patch
 runpy.run_path(str(Path(__file__).with_name("_bootstrap.py")))
 
 from app import db
-from app.server import create_server, rate_limiter
-from app.subscribers import subscribe_email
+from app.server import confirmation_limiter, create_server, rate_limiter
+from app.subscribers import confirm_with_token, subscribe_email
 
 
 class HttpApiTestCase(unittest.TestCase):
@@ -23,6 +23,7 @@ class HttpApiTestCase(unittest.TestCase):
         self.db_patcher = patch.object(db, "DB_PATH", self.db_path)
         self.db_patcher.start()
         rate_limiter.reset()
+        confirmation_limiter.reset()
         self.env = patch.dict(
             "os.environ",
             {"DIGEST_JOB_TOKEN": ""},
@@ -31,6 +32,8 @@ class HttpApiTestCase(unittest.TestCase):
         self.env.start()
         self.welcome_patcher = patch("app.server.queue_welcome_email")
         self.queue_welcome = self.welcome_patcher.start()
+        self.confirmation_patcher = patch("app.server.queue_confirmation_email")
+        self.queue_confirmation = self.confirmation_patcher.start()
         self.server = create_server("127.0.0.1", 0)
         self.thread = threading.Thread(
             target=self.server.serve_forever,
@@ -45,6 +48,7 @@ class HttpApiTestCase(unittest.TestCase):
         self.server.server_close()
         self.thread.join(timeout=2)
         self.welcome_patcher.stop()
+        self.confirmation_patcher.stop()
         self.env.stop()
         self.db_patcher.stop()
         for suffix in ("", "-wal", "-shm"):
@@ -70,6 +74,18 @@ class HttpApiTestCase(unittest.TestCase):
             body=json.dumps(payload).encode(),
             headers=merged,
         )
+
+    def wait_for(self, condition):
+        # The handler replies before its side effects, so they can land after the response.
+        deadline = time.monotonic() + 2
+        while not condition():
+            if time.monotonic() > deadline:
+                self.fail("side effect did not happen after the response")
+            time.sleep(0.01)
+
+    def subscriber(self):
+        with db.get_connection() as connection:
+            return connection.execute("SELECT * FROM subscribers").fetchone()
 
     def test_health_is_minimal(self):
         status, _headers, payload = self.request("GET", "/health")
@@ -274,9 +290,10 @@ class HttpApiTestCase(unittest.TestCase):
             rows = connection.execute("SELECT email, status FROM subscribers").fetchall()
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["email"], "reader@example.com")
-        self.assertEqual(rows[0]["status"], "active")
-        self.queue_welcome.assert_called_once()
-        subscriber = self.queue_welcome.call_args.args[0]
+        self.assertEqual(rows[0]["status"], "pending")
+        self.wait_for(lambda: self.queue_confirmation.call_count == 2)
+        self.queue_welcome.assert_not_called()
+        subscriber = self.queue_confirmation.call_args.args[0]
         self.assertEqual(subscriber["email"], "reader@example.com")
         self.assertGreaterEqual(len(subscriber["unsubscribe_token"]), 20)
 
@@ -311,7 +328,7 @@ class HttpApiTestCase(unittest.TestCase):
         self.assertEqual(
             self._attribution_row(),
             {
-                "status": "active",
+                "status": "pending",
                 "acquisition_source": "x",
                 "acquisition_url": "https://joaoac.com/digest/2026-09-29?ref=x",
                 "utm_source": "twitter",
@@ -330,7 +347,7 @@ class HttpApiTestCase(unittest.TestCase):
         self.assertEqual(
             self._attribution_row(),
             {
-                "status": "active",
+                "status": "pending",
                 "acquisition_source": None,
                 "acquisition_url": None,
                 "utm_source": None,
@@ -338,7 +355,7 @@ class HttpApiTestCase(unittest.TestCase):
                 "utm_campaign": None,
             },
         )
-        self.queue_welcome.assert_called_once()
+        self.wait_for(lambda: self.queue_confirmation.call_count == 1)
 
     def test_subscribe_ignores_invalid_attribution(self):
         status, _headers, payload = self.post_json(
@@ -355,7 +372,7 @@ class HttpApiTestCase(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(payload), {"ok": True})
         row = self._attribution_row()
-        self.assertEqual(row["status"], "active")
+        self.assertEqual(row["status"], "pending")
         self.assertIsNone(row["acquisition_source"])
         self.assertIsNone(row["acquisition_url"])
         self.assertIsNone(row["utm_source"])
@@ -392,6 +409,8 @@ class HttpApiTestCase(unittest.TestCase):
                 "SELECT created_at, unsubscribe_token FROM subscribers"
             ).fetchone()
             connection.execute("UPDATE subscribers SET created_at = '2026-01-01T00:00:00+00:00'")
+        confirm_path = f"/confirm/{original['unsubscribe_token']}"
+        self.assertEqual(self.request("POST", confirm_path)[0], 200)
 
         unsubscribe_status, _headers, _body = self.request(
             "POST",
@@ -409,6 +428,7 @@ class HttpApiTestCase(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(payload), {"ok": True})
+        self.assertEqual(self.request("POST", confirm_path)[0], 200)
         row = self._attribution_row()
         self.assertEqual(row["status"], "active")
         self.assertEqual(row["acquisition_source"], "x")
@@ -418,7 +438,7 @@ class HttpApiTestCase(unittest.TestCase):
                 "created_at"
             ]
         self.assertEqual(created_at, "2026-01-01T00:00:00+00:00")
-        self.assertEqual(self.queue_welcome.call_count, 2)
+        self.wait_for(lambda: self.queue_welcome.call_count == 2)
 
     def test_subscribe_accepts_attribution_at_maximum_lengths(self):
         local_part = "a" * 64
@@ -541,11 +561,8 @@ class HttpApiTestCase(unittest.TestCase):
         self.assertNotIn("access-control-allow-origin", headers)
 
     def test_unsubscribe_flow_and_invalid_token(self):
-        subscribe_email("reader@example.com")
-        with db.get_connection() as connection:
-            token = connection.execute("SELECT unsubscribe_token FROM subscribers").fetchone()[
-                "unsubscribe_token"
-            ]
+        token = subscribe_email("reader@example.com")["unsubscribe_token"]
+        confirm_with_token(token)
 
         page_status, _headers, page = self.request("GET", f"/unsubscribe/{token}")
         self.assertEqual(page_status, 200)
@@ -568,7 +585,7 @@ class HttpApiTestCase(unittest.TestCase):
         self.post_json("/subscribe", {"email": "reader@example.com"})
         with db.get_connection() as connection:
             row = connection.execute("SELECT status, unsubscribe_token FROM subscribers").fetchone()
-        self.assertEqual(row["status"], "active")
+        self.assertEqual(row["status"], "pending")
         self.assertEqual(row["unsubscribe_token"], token)
 
         missing_status, _headers, missing = self.request(
@@ -578,6 +595,59 @@ class HttpApiTestCase(unittest.TestCase):
         self.assertEqual(missing_status, 404)
         self.assertIn("não é válido".encode(), missing)
         self.assertNotIn(b"reader@example.com", missing)
+
+    def test_confirmation_needs_the_button(self):
+        self.post_json("/subscribe", {"email": "reader@example.com"})
+        token = self.subscriber()["unsubscribe_token"]
+
+        # Opening the link, as an inbox scanner does, changes nothing.
+        status, _headers, page = self.request("GET", f"/confirm/{token}")
+        self.assertEqual(status, 200)
+        self.assertIn(f'action="/confirm/{token}"'.encode(), page)
+        self.assertNotIn(b"reader@example.com", page)
+        self.assertEqual(self.subscriber()["status"], "pending")
+
+        form = {"Content-Type": "application/x-www-form-urlencoded"}
+        status, _headers, page = self.request("POST", f"/confirm/{token}", b"", form)
+        self.assertEqual(status, 200)
+        self.assertIn("inscrição confirmada".encode(), page)
+        self.assertEqual(self.subscriber()["status"], "active")
+        self.wait_for(lambda: self.queue_welcome.call_count == 1)
+
+        status, _headers, page = self.request("GET", f"/confirm/{token}")
+        self.assertEqual(status, 200)
+        self.assertIn("inscrição confirmada".encode(), page)
+
+        self.request("POST", f"/unsubscribe/{token}")
+        for method in ("GET", "POST"):
+            self.assertEqual(self.request(method, f"/confirm/{token}")[0], 404)
+        self.assertEqual(self.request("GET", f"/confirm/{'x' * 32}")[0], 404)
+        self.assertEqual(self.request("GET", f"/confirm/{token}/x")[0], 404)
+
+    def test_confirmation_email_is_limited_per_address(self):
+        for number in range(5):
+            status, _headers, body = self.post_json(
+                "/subscribe",
+                {"email": "reader@example.com"},
+                {"X-Forwarded-For": f"203.0.113.{number}"},
+            )
+            self.assertEqual((status, json.loads(body)), (200, {"ok": True}))
+        self.post_json("/subscribe", {"email": "other@example.com"})
+        self.wait_for(lambda: self.queue_confirmation.call_count == 4)
+        emails = [call.args[0]["email"] for call in self.queue_confirmation.call_args_list]
+        self.assertEqual(emails.count("reader@example.com"), 3)
+
+    def test_inbox_one_click_unsubscribe(self):
+        token = subscribe_email("reader@example.com")["unsubscribe_token"]
+        confirm_with_token(token)
+        status, _headers, _body = self.request(
+            "POST",
+            f"/unsubscribe/{token}",
+            b"List-Unsubscribe=One-Click",
+            {"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(self.subscriber()["status"], "unsubscribed")
 
     def test_edition_shows_only_a_sent_note(self):
         with db.get_connection() as connection:

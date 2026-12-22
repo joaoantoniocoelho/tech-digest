@@ -131,6 +131,7 @@ TYPESAFE_MODEL=...
 RESEND_API_KEY=...
 RESEND_FROM=Tech Digest <digest@digest.joaoac.com>
 PUBLIC_BASE_URL=https://digest.joaoac.com      # the site: unsubscribe links open there
+RESEND_WEBHOOK_SECRET=...          # signing secret of the Resend webhook, see below
 DIGEST_JOB_TOKEN=...
 DIGEST_REVALIDATE_TOKEN=...        # same value as the site's secret
 TELEGRAM_BOT_TOKEN=...             # optional operator alerts
@@ -147,6 +148,29 @@ editing `.env`, apply it with:
 ```bash
 docker compose -f compose.prod.yaml up -d
 ```
+
+### Resend webhook
+
+Resend reports permanent bounces and spam complaints to
+`POST https://api.digest.joaoac.com/webhooks/resend`, and the address leaves the
+list. Without `RESEND_WEBHOOK_SECRET` the route answers `404` and nobody is
+removed automatically.
+
+1. In the Resend dashboard, Webhooks, add that URL with the events
+   `email.bounced`, `email.complained` and `email.suppressed`.
+2. Copy the signing secret (`whsec_...`) to `RESEND_WEBHOOK_SECRET` in `.env`
+   and apply it with the command above.
+3. Send a test event from the dashboard. `event=http path=/webhooks/resend
+   status=200` in the log means the signature matched; `401` means the secret is
+   wrong.
+
+An address on Resend's own suppression list stays blocked there even after a new
+signup. Remove it in the dashboard if the person asks to come back.
+
+### Domain authentication
+
+SPF and DKIM of `digest.joaoac.com` come from Resend. DMARC is the TXT record
+`_dmarc.joaoac.com` in Cloudflare, which also covers the subdomains.
 
 ### Translated headlines (optional)
 

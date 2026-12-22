@@ -10,7 +10,7 @@ from unittest.mock import patch
 runpy.run_path(str(Path(__file__).with_name("_bootstrap.py")))
 
 from app import backup, db
-from app.subscribers import subscribe_email
+from app.subscribers import confirm_with_token, subscribe_email
 
 
 class BackupTestCase(unittest.TestCase):
@@ -20,7 +20,7 @@ class BackupTestCase(unittest.TestCase):
         self.db_patcher = patch.object(db, "DB_PATH", self.root / "digest.db")
         self.db_patcher.start()
         db.init_db()
-        subscribe_email("reader@example.com")
+        confirm_with_token(subscribe_email("reader@example.com")["unsubscribe_token"])
         db.save_article(
             {
                 "source": "Feed",

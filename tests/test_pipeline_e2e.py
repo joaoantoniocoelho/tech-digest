@@ -16,7 +16,7 @@ from app import db
 from app.content import Page
 from app.newsroom import choose_finalists
 from app.pipeline import run_job_blocking
-from app.subscribers import subscribe_email
+from app.subscribers import confirm_with_token, subscribe_email
 
 FEED_URL = "https://feeds.example.com/tech.xml"
 
@@ -147,9 +147,11 @@ class FakeEditor:
 class FakeResend:
     def __init__(self):
         self.payloads = []
+        self.keys = []
 
     def post(self, url, headers, json, timeout):
         self.payloads.append(json)
+        self.keys.append(headers["Idempotency-Key"])
         return SimpleNamespace(
             is_success=True,
             status_code=200,
@@ -212,7 +214,7 @@ class DailyPipelineEndToEndTestCase(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
         db.init_db()
-        subscribe_email("reader@example.com")
+        confirm_with_token(subscribe_email("reader@example.com")["unsubscribe_token"])
 
     @staticmethod
     def _choose(*args):
@@ -256,6 +258,8 @@ class DailyPipelineEndToEndTestCase(unittest.TestCase):
             self.assertNotIn(OLD_STORY, body)
 
         self.assertIn("https://api.digest.example.com/unsubscribe/", email["text"])
+        self.assertEqual(email["headers"]["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click")
+        self.assertRegex(self.resend.keys[0], r"^digest/\d{4}-\d{2}-\d{2}/[0-9a-f]{32}$")
 
         for title in (MODEL_LAUNCH, ESSAY, DATABASE_RELEASE):
             self.assertIsNotNone(self._article(title)["delivered_at"])

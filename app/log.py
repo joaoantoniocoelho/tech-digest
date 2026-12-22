@@ -3,11 +3,12 @@ import re
 import threading
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-_UNSUBSCRIBE_RE = re.compile(r"/unsubscribe/[A-Za-z0-9_\-]{10,}")
+_TOKEN_LINK_RE = re.compile(r"/(unsubscribe|confirm)/[A-Za-z0-9_\-]{10,}")
 _SECRET_ENV_NAMES = (
     "TYPESAFE_API_KEY",
     "CF_WORKERS_AI_TOKEN",
     "RESEND_API_KEY",
+    "RESEND_WEBHOOK_SECRET",
     "DIGEST_JOB_TOKEN",
     "DIGEST_REVALIDATE_TOKEN",
     "TELEGRAM_BOT_TOKEN",
@@ -24,10 +25,7 @@ def redact_text(value: str) -> str:
             text = text.replace(secret, "[redacted]")
 
     text = _EMAIL_RE.sub("[redacted-email]", text)
-    return _UNSUBSCRIBE_RE.sub(
-        "/unsubscribe/[redacted]",
-        text,
-    )
+    return _TOKEN_LINK_RE.sub(r"/\1/[redacted]", text)
 
 
 def redact_email(email: str) -> str:

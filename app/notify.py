@@ -13,6 +13,8 @@ _SUBSCRIBER_LABELS = {
     "created": "Cadastro",
     "reactivated": "Cadastro reativado",
     "unsubscribed": "Descadastro",
+    "bounced": "Removido, e-mail não existe ou recusa mensagens",
+    "complained": "Removido, marcou como spam",
 }
 
 

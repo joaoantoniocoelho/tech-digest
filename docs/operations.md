@@ -83,7 +83,7 @@ Registering and approving a real note is described in [editorial.md](editorial.m
 python -m app.send_digest
 ```
 
-This sends the digest by email through Resend and marks the selected articles as delivered right after the first successful send, so the edition link in the email works for the remaining recipients. If every send fails, nothing is marked.
+This sends the digest by email through Resend and marks the selected articles as delivered right after the first successful send, so the edition link in the email works for the remaining recipients. If every send fails, nothing is marked. A failure that may pass on its own is tried again in up to three more rounds (about six minutes of waiting in total) before it counts as failed; `status=retry` in the log is one of those.
 
 After marking the articles delivered, it asks the public site to invalidate the
 archive, the new edition, and the previous edition. Set the same
@@ -112,7 +112,7 @@ Alerts cover:
 - news search start and finish, with the count of new articles;
 - classification start and finish, with eligible, classified, and failed counts;
 - digest send start and finish, or the redacted error;
-- a new or reactivated subscriber, and an unsubscribe.
+- a confirmed new or returning subscriber, an unsubscribe, and an address removed for bouncing or for marking the digest as spam.
 
 Messages use a redacted email (`r***@example.com`). The digest itself is still email-only.
 

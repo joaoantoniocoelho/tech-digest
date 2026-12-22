@@ -1,6 +1,9 @@
 import html
 import os
+import time
+import uuid
 from datetime import datetime
+from email.utils import parseaddr
 from urllib.parse import urlsplit
 
 import httpx
@@ -12,6 +15,10 @@ from app.share import edition_date, share_links
 
 RESEND_API_URL = "https://api.resend.com/emails"
 RESEND_TIMEOUT_SECONDS = 15.0
+RESEND_RETRY_WAITS = (1.0, 4.0)
+MAX_RETRY_AFTER_SECONDS = 10.0
+# Both arrive as 429, but only the per-second limit is worth waiting for.
+_QUOTA_ERRORS = ("daily_quota_exceeded", "monthly_quota_exceeded")
 DEFAULT_FROM = "Tech Digest <digest@digest.joaoac.com>"
 
 # Web fonts do not load in Gmail; the system stack stays closest to the site's sans.
@@ -120,6 +127,10 @@ def _get_from() -> str:
     ).strip()
 
     return sender or DEFAULT_FROM
+
+
+def sender_address() -> str:
+    return parseaddr(_get_from())[1].lower()
 
 
 def _esc(value: str) -> str:
@@ -418,7 +429,10 @@ def _render_paragraph(text: str, top: int, color: str = COPY) -> str:
     return _row(_text(_esc(text), 16, 25, color), top=top)
 
 
-def _render_footer(unsubscribe_url: str | None) -> str:
+SUBSCRIBED_REASON = "você recebe este e-mail porque se inscreveu no tech digest."
+
+
+def _render_footer(unsubscribe_url: str | None, reason: str = SUBSCRIBED_REASON) -> str:
     site = site_url()
     links = [
         ("edições anteriores", f"{site}/digest"),
@@ -430,7 +444,7 @@ def _render_footer(unsubscribe_url: str | None) -> str:
 
     return (
         _text("tech digest, por joão coelho", 13, 20, FAINT, weight=700)
-        + _text("você recebe este e-mail porque se inscreveu no tech digest.", 13, 20, FAINT)
+        + _text(_esc(reason), 13, 20, FAINT)
         + f'<p style="margin:8px 0 0;">{_render_links(links, color=FAINT, size=13)}</p>'
     )
 
@@ -580,34 +594,106 @@ def render_html_welcome(
     )
 
 
-def send_email(
-    subject: str,
-    html_body: str,
-    text: str,
-    to: list[str] | None = None,
-) -> dict:
-    recipients = to or _get_recipients()
+CONFIRMATION_SUBJECT = "Confirme sua inscrição no Tech Digest"
+CONFIRMATION_LINE = (
+    "clique no botão abaixo para começar a receber o tech digest, todo dia às 7h de Brasília."
+)
+CONFIRMATION_IGNORE = (
+    "não foi você? é só ignorar este e-mail. sem a confirmação, nenhuma edição é enviada."
+)
 
-    response = httpx.post(
-        RESEND_API_URL,
-        headers={
-            "Authorization": (f"Bearer {_get_api_key()}"),
-            "Content-Type": "application/json",
-        },
-        json={
-            "from": _get_from(),
-            "to": recipients,
-            "subject": subject,
-            "html": html_body,
-            "text": text,
-        },
-        timeout=RESEND_TIMEOUT_SECONDS,
+
+def render_html_confirmation(confirm_url: str) -> str:
+    return _render_document(
+        preheader=CONFIRMATION_LINE,
+        date_label="",
+        rows="\n".join(
+            [
+                _row(
+                    f'<h1 class="lead" style="margin:0;{_sans(800)}font-size:30px;'
+                    f'line-height:36px;letter-spacing:-0.02em;color:{INK};">'
+                    "falta só confirmar</h1>",
+                    top=28,
+                ),
+                _render_paragraph(CONFIRMATION_LINE, top=12),
+                _row(_render_button("confirmar inscrição", confirm_url), top=24),
+                _render_paragraph(CONFIRMATION_IGNORE, top=24, color=MUTED),
+            ]
+        ),
+        footer=_render_footer(
+            None,
+            reason="você recebe este e-mail porque este endereço foi informado no tech digest.",
+        ),
     )
 
-    if not response.is_success:
-        detail = response.text.strip()
 
-        raise RuntimeError(f"Resend API error ({response.status_code}): {detail}")
+def render_text_confirmation(confirm_url: str) -> str:
+    return "\n\n".join(
+        [
+            CONFIRMATION_SUBJECT,
+            "abra o link abaixo para começar a receber o tech digest, todo dia às 7h de Brasília.",
+            confirm_url,
+            CONFIRMATION_IGNORE,
+        ]
+    )
+
+
+def one_click_headers(url: str) -> dict[str, str]:
+    """RFC 8058: the inbox shows its own unsubscribe button, which POSTs to this URL."""
+    return {
+        "List-Unsubscribe": f"<{url}>",
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    }
+
+
+class EmailSendError(RuntimeError):
+    def __init__(self, message: str, retryable: bool = False, retry_after: float = 0.0):
+        super().__init__(message)
+        self.retryable = retryable
+        self.retry_after = retry_after
+
+
+def _response_error(response: httpx.Response) -> EmailSendError:
+    detail = response.text.strip()
+    status = response.status_code
+    retryable = (
+        status >= 500
+        or (status == 429 and not any(name in detail for name in _QUOTA_ERRORS))
+        # The first attempt with this key is still running at Resend.
+        or (status == 409 and "concurrent_idempotent_requests" in detail)
+    )
+
+    try:
+        retry_after = float(response.headers.get("retry-after", "0"))
+    except ValueError:
+        retry_after = 0.0
+
+    return EmailSendError(
+        f"Resend API error ({status}): {detail}",
+        retryable=retryable,
+        retry_after=min(max(retry_after, 0.0), MAX_RETRY_AFTER_SECONDS),
+    )
+
+
+def _post_email(message: dict, idempotency_key: str) -> dict:
+    try:
+        response = httpx.post(
+            RESEND_API_URL,
+            headers={
+                "Authorization": (f"Bearer {_get_api_key()}"),
+                "Content-Type": "application/json",
+                "Idempotency-Key": idempotency_key,
+            },
+            json=message,
+            timeout=RESEND_TIMEOUT_SECONDS,
+        )
+    except httpx.TransportError as error:
+        raise EmailSendError(
+            f"Resend unreachable: {type(error).__name__}: {error}", retryable=True
+        ) from error
+
+    if not response.is_success:
+        raise _response_error(response)
 
     payload = response.json()
 
@@ -615,3 +701,39 @@ def send_email(
         raise RuntimeError(f"Resend API error: {payload}")
 
     return payload
+
+
+def send_email(
+    subject: str,
+    html_body: str,
+    text: str,
+    to: list[str] | None = None,
+    headers: dict[str, str] | None = None,
+    idempotency_key: str | None = None,
+    retry_waits: tuple[float, ...] = RESEND_RETRY_WAITS,
+) -> dict:
+    """Send one email, retrying what may pass on its own.
+
+    Every attempt carries the same key, so Resend never delivers twice when the first attempt
+    was accepted and only its answer was lost.
+    """
+    message: dict = {
+        "from": _get_from(),
+        "to": to or _get_recipients(),
+        "subject": subject,
+        "html": html_body,
+        "text": text,
+    }
+    if headers:
+        message["headers"] = headers
+    key = idempotency_key or str(uuid.uuid4())
+
+    for wait in retry_waits:
+        try:
+            return _post_email(message, key)
+        except EmailSendError as error:
+            if not error.retryable:
+                raise
+            time.sleep(max(wait, error.retry_after))
+
+    return _post_email(message, key)

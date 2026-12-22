@@ -19,8 +19,8 @@ from app.notify import (
     notify_subscriber,
 )
 from app.pipeline import run_job_blocking
-from app.server import create_server, rate_limiter
-from app.subscribers import subscribe_email, unsubscribe_with_token
+from app.server import confirmation_limiter, create_server, rate_limiter
+from app.subscribers import confirm_with_token, subscribe_email, unsubscribe_with_token
 
 
 class NotifyMessageTestCase(unittest.TestCase):
@@ -76,6 +76,8 @@ class NotifyMessageTestCase(unittest.TestCase):
             notify_subscriber("created", "reader@example.com")
             notify_subscriber("reactivated", "reader@example.com")
             notify_subscriber("unsubscribed", "reader@example.com")
+            notify_subscriber("bounced", "reader@example.com")
+            notify_subscriber("complained", "reader@example.com")
 
         self.assertEqual(
             sent,
@@ -89,6 +91,8 @@ class NotifyMessageTestCase(unittest.TestCase):
                 "Cadastro · r***@example.com",
                 "Cadastro reativado · r***@example.com",
                 "Descadastro · r***@example.com",
+                "Removido, e-mail não existe ou recusa mensagens · r***@example.com",
+                "Removido, marcou como spam · r***@example.com",
             ],
         )
 
@@ -141,19 +145,16 @@ class JobAlertTestCase(unittest.TestCase):
         self.assertEqual(calls[1][1]["new_articles"], 3)
 
     def test_subscribe_outcomes(self):
-        self.assertEqual(subscribe_email("Reader@Example.com")["action"], "created")
+        token = subscribe_email("Reader@Example.com")["unsubscribe_token"]
+        self.assertEqual(confirm_with_token(token)["action"], "created")
         self.assertIsNone(subscribe_email("reader@example.com"))
-        token = None
-        with db.get_connection() as connection:
-            token = connection.execute("SELECT unsubscribe_token FROM subscribers").fetchone()[
-                "unsubscribe_token"
-            ]
         result = unsubscribe_with_token(token)
         self.assertEqual(result["status"], "unsubscribed")
         self.assertEqual(result["email"], "reader@example.com")
         again = unsubscribe_with_token(token)
         self.assertEqual(again["status"], "unchanged")
-        self.assertEqual(subscribe_email("reader@example.com")["action"], "reactivated")
+        subscribe_email("reader@example.com")
+        self.assertEqual(confirm_with_token(token)["action"], "reactivated")
 
 
 class SubscriberAlertTestCase(unittest.TestCase):
@@ -163,6 +164,7 @@ class SubscriberAlertTestCase(unittest.TestCase):
         self.db_patcher = patch.object(db, "DB_PATH", self.db_path)
         self.db_patcher.start()
         rate_limiter.reset()
+        confirmation_limiter.reset()
         self.server = create_server("127.0.0.1", 0)
         self.thread = threading.Thread(
             target=self.server.serve_forever,
@@ -202,35 +204,30 @@ class SubscriberAlertTestCase(unittest.TestCase):
                 self.fail("side effect did not happen after the response")
             time.sleep(0.01)
 
-    def test_http_notifies_signup_once_and_unsubscribe(self):
+    def test_http_notifies_confirmed_signup_once_and_unsubscribe(self):
         alerts = []
         with (
+            patch("app.server.queue_confirmation_email") as confirmation,
             patch("app.server.queue_welcome_email") as welcome,
             patch(
                 "app.server.notify_subscriber",
                 side_effect=lambda action, email: alerts.append((action, email)),
             ),
         ):
-            self.assertEqual(
-                self.post_json("/subscribe", {"email": "Reader@Example.com"}),
-                200,
-            )
+            self.assertEqual(self.post_json("/subscribe", {"email": "Reader@Example.com"}), 200)
+            self.wait_for(lambda: confirmation.call_count == 1)
+            self.assertEqual(alerts, [])
+            token = confirmation.call_args.args[0]["unsubscribe_token"]
+            self.assertEqual(self.post_json(f"/confirm/{token}", {}), 200)
             self.wait_for(lambda: welcome.call_count == 1)
-            self.assertEqual(
-                self.post_json("/subscribe", {"email": "reader@example.com"}),
-                200,
-            )
-            with db.get_connection() as connection:
-                token = connection.execute("SELECT unsubscribe_token FROM subscribers").fetchone()[
-                    "unsubscribe_token"
-                ]
+            self.assertEqual(self.post_json(f"/confirm/{token}", {}), 200)
+            self.assertEqual(self.post_json("/subscribe", {"email": "reader@example.com"}), 200)
             self.assertEqual(self.post_json(f"/unsubscribe/{token}", {}), 200)
             self.wait_for(lambda: len(alerts) == 2)
             self.assertEqual(self.post_json(f"/unsubscribe/{token}", {}), 200)
-            self.assertEqual(
-                self.post_json("/subscribe", {"email": "reader@example.com"}),
-                200,
-            )
+            self.assertEqual(self.post_json("/subscribe", {"email": "reader@example.com"}), 200)
+            self.wait_for(lambda: confirmation.call_count == 2)
+            self.assertEqual(self.post_json(f"/confirm/{token}", {}), 200)
             self.wait_for(lambda: welcome.call_count == 2)
             self.assertEqual(
                 [call.args[0]["action"] for call in welcome.call_args_list],

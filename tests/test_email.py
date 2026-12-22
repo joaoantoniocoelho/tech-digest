@@ -7,6 +7,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import httpx
 import yaml
 
 runpy.run_path(str(Path(__file__).with_name("_bootstrap.py")))
@@ -15,12 +16,14 @@ from app.digest import render_text_digest
 from app.email import (
     _TOPICS,
     DEFAULT_FROM,
+    EmailSendError,
     digest_preheader,
     digest_subject,
     render_html_digest,
     send_email,
 )
-from app.send_digest import send_daily_digest
+from app.log import redact_text
+from app.send_digest import ROUND_WAITS, send_daily_digest
 
 SENT_AT = datetime(
     2026,
@@ -459,6 +462,86 @@ class SendEmailTestCase(unittest.TestCase):
         )
 
 
+class SendRetryTestCase(unittest.TestCase):
+    def setUp(self):
+        for patcher in (
+            patch.dict(os.environ, {"RESEND_API_KEY": "re_test"}),
+            patch("app.email.time.sleep", side_effect=lambda wait: self.waits.append(wait)),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.waits = []
+
+    def _send(self, *answers, **kwargs):
+        with patch("app.email.httpx.post", side_effect=answers) as post:
+            try:
+                result = send_email("S", "<p>Hi</p>", "Hi", to=["reader@example.com"], **kwargs)
+            except RuntimeError as error:
+                result = error
+        return result, post
+
+    OK = httpx.Response(200, json={"id": "email_1"})
+
+    def test_passing_failures_are_retried_with_the_same_key(self):
+        concurrent = httpx.Response(409, json={"name": "concurrent_idempotent_requests"})
+        for failure in (
+            httpx.ReadTimeout("slow"),
+            httpx.ConnectError("down"),
+            httpx.Response(503, text="unavailable"),
+            httpx.Response(429, json={"name": "rate_limit_exceeded"}),
+            concurrent,
+        ):
+            with self.subTest(failure=failure):
+                result, post = self._send(failure, self.OK)
+                self.assertEqual(result, {"id": "email_1"})
+                keys = [call.kwargs["headers"]["Idempotency-Key"] for call in post.call_args_list]
+                self.assertEqual(len(keys), 2)
+                self.assertEqual(keys[0], keys[1])
+
+    def test_different_emails_never_share_a_key(self):
+        keys = {
+            self._send(self.OK)[1].call_args.kwargs["headers"]["Idempotency-Key"] for _ in range(2)
+        }
+        self.assertEqual(len(keys), 2)
+
+    def test_waits_what_resend_asks_up_to_a_limit(self):
+        self._send(
+            httpx.Response(429, headers={"retry-after": "3"}),
+            httpx.Response(429, headers={"retry-after": "9999"}),
+            self.OK,
+        )
+        self.assertEqual(self.waits, [3.0, 10.0])
+
+    def test_final_failures_are_not_retried(self):
+        for failure in (
+            httpx.Response(401, text="invalid key"),
+            httpx.Response(422, text="invalid to"),
+            httpx.Response(429, json={"name": "daily_quota_exceeded"}),
+            httpx.Response(429, json={"name": "monthly_quota_exceeded"}),
+            httpx.Response(409, json={"name": "invalid_idempotent_request"}),
+        ):
+            with self.subTest(failure=failure):
+                error, post = self._send(failure)
+                self.assertIsInstance(error, EmailSendError)
+                self.assertFalse(error.retryable)
+                self.assertEqual(post.call_count, 1)
+        self.assertEqual(self.waits, [])
+
+    def test_gives_up_after_the_last_attempt(self):
+        error, post = self._send(*[httpx.Response(500)] * 3)
+        self.assertTrue(error.retryable)
+        self.assertEqual(post.call_count, 3)
+
+    def test_headers_go_in_the_message(self):
+        _result, post = self._send(self.OK, headers={"X-Test": "1"}, idempotency_key="digest/a")
+        self.assertEqual(post.call_args.kwargs["json"]["headers"], {"X-Test": "1"})
+        self.assertEqual(post.call_args.kwargs["headers"]["Idempotency-Key"], "digest/a")
+
+    def test_confirmation_links_are_redacted_in_logs(self):
+        text = redact_text("GET https://api.example/confirm/abcdefghijklmnop failed")
+        self.assertEqual(text, "GET https://api.example/confirm/[redacted] failed")
+
+
 class RenderNoteTestCase(unittest.TestCase):
     def _note(self):
         return {
@@ -757,6 +840,74 @@ class SendDailyDigestTestCase(unittest.TestCase):
         self.assertNotIn("one@example.com", logged)
         self.assertIn("o***@example.com", logged)
         self.assertIn("t***@example.com", logged)
+
+    def _send_in_rounds(self, answer):
+        """Run the send with three readers; `answer(email, attempt)` plays Resend."""
+        calls = []
+
+        def send(**kwargs):
+            email = kwargs["to"][0]
+            calls.append(kwargs)
+            return answer(email, sum(call["to"] == [email] for call in calls))
+
+        subscribers = [
+            self._subscriber(f"{name}@example.com", f"token-{name}-aaaaaaaaaaaa")
+            for name in ("one", "two", "three")
+        ]
+        with (
+            patch.dict(os.environ, {"PUBLIC_BASE_URL": "https://digest.joaoac.com"}),
+            patch("app.send_digest.build_digest", return_value=self._digest()),
+            patch("app.send_digest.list_active_subscribers", return_value=subscribers),
+            patch("app.send_digest.mark_articles_delivered") as mark,
+            patch("app.send_digest.revalidate_published_edition"),
+            patch("app.send_digest.send_email", side_effect=send),
+            patch("app.send_digest.time.sleep") as sleep,
+            redirect_stdout(StringIO()),
+        ):
+            try:
+                result = send_daily_digest()
+            except RuntimeError as error:
+                result = error
+        waits = [call.args[0] for call in sleep.call_args_list]
+        return result, calls, waits, mark
+
+    def test_only_the_failed_readers_get_another_round(self):
+        def answer(email, attempt):
+            if email == "two@example.com" and attempt < 3:
+                raise EmailSendError("Resend API error (503)", retryable=True)
+            return {"id": "email"}
+
+        result, calls, waits, mark = self._send_in_rounds(answer)
+
+        self.assertEqual((result["sent"], result["failed_sends"]), (3, 0))
+        self.assertEqual(
+            [call["to"][0].split("@")[0] for call in calls],
+            ["one", "two", "three", "two", "two"],
+        )
+        self.assertEqual(waits, list(ROUND_WAITS[:2]))
+        mark.assert_called_once()
+
+        # Same key and same content in every round, one key per reader, no address in it.
+        repeated = [call for call in calls if call["to"] == ["two@example.com"]]
+        self.assertTrue(all(call == repeated[0] for call in repeated))
+        keys = {call["idempotency_key"] for call in calls}
+        self.assertEqual(len(keys), 3)
+        self.assertFalse(any("two" in key for key in keys))
+        self.assertEqual(
+            calls[0]["headers"]["List-Unsubscribe"],
+            "<https://api.digest.joaoac.com/unsubscribe/token-one-aaaaaaaaaaaa>",
+        )
+
+    def test_a_long_outage_ends_as_a_failure(self):
+        def answer(_email, _attempt):
+            raise EmailSendError("Resend unreachable", retryable=True)
+
+        result, calls, waits, mark = self._send_in_rounds(answer)
+
+        self.assertIsInstance(result, RuntimeError)
+        self.assertEqual(len(calls), 3 * (len(ROUND_WAITS) + 1))
+        self.assertEqual(waits, list(ROUND_WAITS))
+        mark.assert_not_called()
 
     @patch("app.send_digest.mark_articles_delivered")
     @patch("app.send_digest.send_email")

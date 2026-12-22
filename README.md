@@ -190,6 +190,7 @@ The public product has intentionally simple subscription behavior.
 ```text
 email
 → subscribe
+→ confirmation email
 → active subscriber
 → welcome email with the latest edition
 → receives the next edition
@@ -199,7 +200,9 @@ There are no user accounts, passwords, dashboards, or per-user ranking profiles.
 
 Subscribers can unsubscribe through a unique tokenized link included in each email.
 
-Repeated subscriptions are idempotent, and a previously unsubscribed address can be reactivated by subscribing again. The welcome email is sent only when an address becomes active, not on repeat subscriptions.
+A signup waits for confirmation (double opt-in): `POST /subscribe` stores the address as `pending` and emails a link to `/confirm/<token>`, whose button activates it and sends the welcome email. Opening the link is not enough, because inbox scanners open links on their own. Repeated subscriptions are idempotent, an address that left can come back by subscribing and confirming again, and each address gets at most three confirmation emails a day. The answer is always the same, so the form never reveals who is subscribed.
+
+Addresses that bounce for good or mark the digest as spam leave the list on their own through the Resend webhook ([production.md](docs/production.md#resend-webhook)).
 
 `POST /subscribe` takes a JSON body with a required `email` and optional attribution strings:
 
@@ -228,7 +231,7 @@ Tech Digest generates one final edition and sends it to all active subscribers t
 
 Each recipient gets an individual message so unsubscribe links remain private.
 
-Delivery failures are isolated per recipient and do not prevent the remaining subscriber list from receiving the edition.
+Delivery failures are isolated per recipient and do not prevent the remaining subscriber list from receiving the edition. Failures that may pass on their own (timeout, `5xx`, rate limit) are tried again in up to three more rounds, with an idempotency key so nobody gets the edition twice.
 
 An edition can close with "uma nota do joão": a hand-written intro to a new post on the author's blog, sent once and only after explicit approval. See [Authorial notes](docs/editorial.md).
 
@@ -281,6 +284,9 @@ Important values include:
 - `RESEND_API_KEY` — email delivery;
 - optional `RESEND_FROM` — sender identity;
 - `PUBLIC_BASE_URL` — public URL used for unsubscribe links;
+- optional `DIGEST_API_URL` — this API as readers reach it, for confirmation links and the
+  inbox unsubscribe button (defaults to `https://api.digest.joaoac.com`);
+- optional `RESEND_WEBHOOK_SECRET` — turns on the bounce and complaint webhook;
 - `DIGEST_REVALIDATE_TOKEN` — shared secret for refreshing published pages;
 - optional `DIGEST_SITE_URL` — public site origin for the revalidation call and the
   share links in the email (subscribers see it, so keep it on the production origin);
@@ -304,7 +310,8 @@ Never commit real secrets.
 - article extraction using HTTPX and Trafilatura
 - TypeSafe Jev labels with typed `Score` outputs
 - HTML email delivery through Resend
-- public subscribe/unsubscribe flow
+- public subscribe/unsubscribe flow with email confirmation
+- one-click unsubscribe in the inbox, and automatic removal of bounces and complaints
 - processing and delivery logs
 - Docker-based local development
 - production deployment on a VPS with Docker Compose and Cloudflare Tunnel
