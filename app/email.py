@@ -1,11 +1,13 @@
 import html
 import os
 from datetime import datetime
+from urllib.parse import urlsplit
 
 import httpx
 
 from app.db import _parse_article_datetime
 from app.notes import note_paragraphs
+from app.publication import site_url
 from app.share import edition_date, share_links
 
 RESEND_API_URL = "https://api.resend.com/emails"
@@ -205,7 +207,8 @@ def _article_href(url: str) -> str:
 
 
 def _edition_stamp(value: datetime) -> str:
-    return f"{value.day} {_MONTHS_SHORT[value.month - 1]}".lower()
+    weekday = _WEEKDAYS[value.weekday()].removesuffix("-feira")
+    return f"{weekday}, {value.day} {_MONTHS_SHORT[value.month - 1]}"
 
 
 def _clean(value: object) -> str:
@@ -233,57 +236,106 @@ def _story_meta(
 
 
 FEATURED_LABEL = "destaque do dia"
+MORE_LABEL = "e mais"
 
 
-def _render_story(
-    number: int,
-    article: dict,
-    last: bool,
-    show_score: bool,
-    show_topics: bool,
-    featured: bool = False,
-) -> str:
-    title = _clean(article.get("title_pt_br") or article.get("title")) or "sem título"
+def _row(content: str, top: int = 0) -> str:
+    # Spacing lives on the cell: Outlook ignores margins on most other elements.
+    return f'<tr><td style="padding-top:{top}px;">{content}</td></tr>'
+
+
+def _text(content: str, size: int, line: int, color: str, weight: int = 400, top: int = 0) -> str:
+    return (
+        f'<p style="margin:{top}px 0 0;{_sans(weight)}font-size:{size}px;line-height:{line}px;'
+        f'color:{color};">{content}</p>'
+    )
+
+
+def _tag(label: str) -> str:
+    return (
+        f'<span style="background-color:{ACCENT};padding:4px 8px;border-radius:4px;{_sans(700)}'
+        f'font-size:13px;line-height:22px;color:{INK};">{label}</span>'
+    )
+
+
+def _linked(label: str, href: str) -> str:
+    if not href:
+        return _esc(label)
+    return f'<a href="{_esc(href)}" style="color:{INK};text-decoration:none;">{_esc(label)}</a>'
+
+
+def _site_name(href: str) -> str:
+    return (urlsplit(href).hostname or "").removeprefix("www.")
+
+
+def _render_button(label: str, href: str) -> str:
+    # The color sits on the cell, so the button survives clients that drop link padding.
+    return (
+        '<table role="presentation" cellpadding="0" cellspacing="0" border="0">'
+        f'<tr><td bgcolor="{ACCENT}" style="background-color:{ACCENT};border-radius:8px;">'
+        f'<a href="{_esc(href)}" style="display:inline-block;padding:12px 20px;{_sans(700)}'
+        f'font-size:15px;line-height:20px;color:{INK};text-decoration:none;">'
+        f"{_esc(label)}&nbsp;&rarr;</a></td></tr></table>"
+    )
+
+
+def _title(article: dict) -> str:
+    return _clean(article.get("title_pt_br") or article.get("title")) or "sem título"
+
+
+def _render_lead(article: dict, show_score: bool, show_topics: bool, labeled: bool) -> str:
     href = _article_href(_clean(article.get("url")))
     meta = _story_meta(article, show_score, show_topics)
-    title_size = (
-        "font-size:22px;line-height:28px;" if featured else "font-size:18px;line-height:24px;"
+    rows = []
+
+    if labeled:
+        rows.append(_row(_tag(FEATURED_LABEL), top=28))
+
+    rows.append(
+        _row(
+            f'<h1 class="lead" style="margin:0;{_sans(800)}font-size:30px;line-height:36px;'
+            f'letter-spacing:-0.02em;color:{INK};">{_linked(_title(article), href)}</h1>',
+            top=14 if labeled else 28,
+        )
     )
-    label_html = ""
-    if featured:
-        label_html = (
-            f'<p style="margin:0 0 4px;{_sans(600)}font-size:13px;line-height:18px;'
-            f'color:{MUTED};">{FEATURED_LABEL}</p>'
-        )
 
-    title_html = _esc(title)
-    if href:
-        title_html = (
-            f'<a href="{_esc(href)}" style="color:{INK};text-decoration:none;">{title_html}</a>'
-        )
-
-    meta_html = ""
     if meta:
-        meta_html = (
-            f'<p style="margin:4px 0 0;{_sans()}font-size:13px;line-height:18px;'
-            f'color:{MUTED};">{_esc(meta)}</p>'
-        )
+        rows.append(_row(_text(_esc(meta), 14, 20, MUTED), top=10))
 
+    if href:
+        rows.append(_row(_render_button(f"ler em {_site_name(href)}", href), top=20))
+
+    return "\n".join(rows)
+
+
+def _render_story(number: int, article: dict, show_score: bool, show_topics: bool) -> str:
+    href = _article_href(_clean(article.get("url")))
+    meta = _story_meta(article, show_score, show_topics)
     border = f"border-top:1px solid {LINE};"
-    if last:
-        border += f"border-bottom:1px solid {LINE};"
 
     return (
         "<tr>"
-        f'<td width="36" valign="top" style="width:36px;padding:18px 12px 18px 0;{border}'
-        f'{_sans()}font-size:13px;line-height:24px;color:{INK};">'
-        f'<span style="background:{ACCENT};padding:4px;font-weight:700;">{number:02d}</span></td>'
+        f'<td width="40" valign="top" style="width:40px;padding:18px 0;{border}'
+        f'{_sans(700)}font-size:14px;line-height:24px;color:{MUTED};">{number:02d}</td>'
         f'<td valign="top" style="padding:18px 0;{border}">'
-        f"{label_html}"
-        f'<h2 class="story" style="margin:0;{_sans(600)}{title_size}'
-        f'color:{INK};">{title_html}</h2>'
-        f"{meta_html}"
+        f'<h2 class="story" style="margin:0;{_sans(700)}font-size:18px;line-height:24px;'
+        f'color:{INK};">{_linked(_title(article), href)}</h2>'
+        f"{_text(_esc(meta), 13, 18, MUTED, top=5) if meta else ''}"
         "</td></tr>"
+    )
+
+
+def _render_stories(
+    articles: list[dict], show_score: bool, show_topics: bool, first: int, top: int
+) -> str:
+    stories = "\n".join(
+        _render_story(number, article, show_score, show_topics)
+        for number, article in enumerate(articles, start=first)
+    )
+    return _row(
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+        f'style="border-bottom:1px solid {LINE};">\n{stories}\n</table>',
+        top=top,
     )
 
 
@@ -301,36 +353,34 @@ def digest_share_links(sent_at: datetime) -> dict[str, str]:
 
 def _render_links(links: list[tuple[str, str]], color: str, size: int) -> str:
     style = (
-        f"{_sans()}font-size:{size}px;line-height:20px;color:{color};"
+        f"{_sans()}font-size:{size}px;line-height:22px;color:{color};"
         "text-decoration:underline;text-underline-offset:2px;"
     )
-    separator = f'<span style="color:{FAINT};">&nbsp;·&nbsp;</span>'
+    separator = f'<span style="{_sans()}font-size:{size}px;color:{FAINT};">&nbsp;· </span>'
     return separator.join(
         f'<a href="{_esc(href)}" style="{style}">{_esc(label)}</a>' for label, href in links
     )
 
 
-def _render_share(links: dict[str, str]) -> str:
-    separated = _render_links(
-        [
-            (SHARE_LINK_LABEL, links["link"]),
-            ("x", links["x"]),
-            ("linkedin", links["linkedin"]),
-        ],
-        color=COPY,
-        size=13,
+def _render_box(content: str) -> str:
+    # The box has its own background, so the gap above it is a row, not padding.
+    return (
+        '<tr><td height="28" style="height:28px;font-size:0;line-height:0;">&nbsp;</td></tr>'
+        f'<tr><td class="box" bgcolor="{CANVAS}" style="background-color:{CANVAS};'
+        f'padding:22px 24px;border-radius:10px;">{content}</td></tr>'
     )
 
-    return (
-        # The box has its own background, so the gap above it is a row, not padding.
-        '<tr><td height="28" style="height:28px;font-size:0;line-height:0;">&nbsp;</td></tr>'
-        f'<tr><td bgcolor="{ACCENT}" style="padding:20px;border-radius:10px;">'
-        f'<p style="margin:0;{_sans(600)}font-size:15px;'
-        f'line-height:22px;color:{INK};">{SHARE_TITLE}</p>'
-        f'<p style="margin:4px 0 0;{_sans()}font-size:14px;'
-        f'line-height:20px;color:{COPY};">{SHARE_LINE}</p>'
-        f'<p style="margin:8px 0 0;">{separated}</p>'
-        "</td></tr>"
+
+def _render_share(links: dict[str, str]) -> str:
+    targets = [
+        (SHARE_LINK_LABEL, links["link"]),
+        ("x", links["x"]),
+        ("linkedin", links["linkedin"]),
+    ]
+    return _render_box(
+        _text(SHARE_TITLE, 15, 22, INK, weight=700)
+        + _text(SHARE_LINE, 14, 20, COPY, top=2)
+        + f'<p style="margin:8px 0 0;">{_render_links(targets, color=INK, size=14)}</p>'
     )
 
 
@@ -339,95 +389,55 @@ NOTE_CTA = "ler o artigo completo"
 
 
 def _render_note(note: dict) -> str:
-    href = _esc(_article_href(_clean(note.get("url"))))
-    title_html = _esc(_clean(note.get("title")))
+    href = _article_href(_clean(note.get("url")))
+    title = _clean(note.get("title"))
+    paragraphs = "".join(
+        _text(_esc(paragraph), 15, 23, COPY, top=10)
+        for paragraph in note_paragraphs(_clean(note.get("intro")))
+    )
     cta_html = ""
     # A note without a link is a short comment, not a pointer to a post.
     if href:
-        title_html = f'<a href="{href}" style="color:{INK};text-decoration:none;">{title_html}</a>'
         cta_html = (
-            f'<p style="margin:12px 0 0;"><a href="{href}" style="{_sans(600)}font-size:14px;'
-            f"line-height:20px;color:{INK};text-decoration:underline;"
+            f'<p style="margin:14px 0 0;"><a href="{_esc(href)}" style="{_sans(700)}'
+            f"font-size:14px;line-height:20px;color:{INK};text-decoration:underline;"
             f'text-underline-offset:2px;">{NOTE_CTA}&nbsp;&rarr;</a></p>'
         )
-    paragraphs = "".join(
-        f'<p style="margin:10px 0 0;{_sans()}font-size:15px;line-height:22px;'
-        f'color:{COPY};">{_esc(paragraph)}</p>'
-        for paragraph in note_paragraphs(_clean(note.get("intro")))
+
+    return _row(
+        f'<div style="border-left:4px solid {ACCENT};padding:2px 0 2px 20px;">'
+        f"{_text(NOTE_LABEL, 13, 18, MUTED, weight=700)}"
+        f'<h2 class="story" style="margin:6px 0 0;{_sans(700)}font-size:18px;line-height:24px;'
+        f'color:{INK};">{_linked(title, href)}</h2>'
+        f"{paragraphs}{cta_html}</div>",
+        top=32,
     )
 
-    return (
-        '<tr><td style="padding-top:28px;">'
-        f'<p style="margin:0;{_sans(600)}font-size:13px;line-height:18px;'
-        f'color:{MUTED};">{NOTE_LABEL}</p>'
-        f'<h2 class="story" style="margin:6px 0 0;{_sans(600)}font-size:18px;line-height:24px;'
-        f'color:{INK};">{title_html}</h2>'
-        f"{paragraphs}"
-        f"{cta_html}"
-        "</td></tr>"
-    )
+
+def _render_paragraph(text: str, top: int, color: str = COPY) -> str:
+    return _row(_text(_esc(text), 16, 25, color), top=top)
 
 
 def _render_footer(unsubscribe_url: str | None) -> str:
-    links = [("site", "https://joaoac.com"), ("x", "https://x.com/techdigestbr")]
+    site = site_url()
+    links = [
+        ("edições anteriores", f"{site}/digest"),
+        ("x", "https://x.com/techdigestbr"),
+        ("joaoac.com", "https://joaoac.com"),
+    ]
     if unsubscribe_url:
         links.append(("cancelar inscrição", unsubscribe_url))
 
-    separated = _render_links(links, color=FAINT, size=12)
-
     return (
-        '<tr><td style="padding-top:32px;">'
-        f'<p style="margin:0;{_sans()}font-size:12px;line-height:20px;color:{FAINT};">'
-        f'tech digest, por joão coelho<span style="color:{FAINT};">&nbsp;·&nbsp;</span>'
-        f"{separated}</p>"
-        "</td></tr>"
+        _text("tech digest, por joão coelho", 13, 20, FAINT, weight=700)
+        + _text("você recebe este e-mail porque se inscreveu no tech digest.", 13, 20, FAINT)
+        + f'<p style="margin:8px 0 0;">{_render_links(links, color=FAINT, size=13)}</p>'
     )
 
 
-def _render_stories(
-    articles: list[dict],
-    show_score: bool,
-    show_topics: bool,
-    top: str = "28px",
-) -> str:
-    stories = "\n".join(
-        _render_story(
-            index,
-            article,
-            last=index == len(articles),
-            show_score=show_score,
-            show_topics=show_topics,
-            # A lone article needs no "pick" label.
-            featured=index == 1 and len(articles) > 1,
-        )
-        for index, article in enumerate(articles, start=1)
-    )
-    return (
-        f'<tr><td style="padding-top:{top};">'
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">\n'
-        f"{stories}\n"
-        "</table>"
-        "</td></tr>"
-    )
-
-
-def _render_paragraph(text: str, top: str = "28px", color: str = COPY) -> str:
-    return (
-        f'<tr><td style="padding-top:{top};">'
-        f'<p style="margin:0;{_sans()}font-size:15px;line-height:22px;color:{color};">'
-        f"{_esc(text)}</p>"
-        "</td></tr>"
-    )
-
-
-def _render_document(
-    preheader: str,
-    stamp: str,
-    heading: str,
-    subtitle: str,
-    rows: str,
-) -> str:
+def _render_document(preheader: str, date_label: str, rows: str, footer: str) -> str:
     # The site is light only, so the email declares only light and ships no dark styles.
+    # The name next to the logo is text: it still shows when the inbox blocks images.
     # Trailing backslashes only wrap long source lines; the rendered HTML is unchanged.
     return f"""<!DOCTYPE html>
 <html lang="pt-BR">
@@ -441,10 +451,12 @@ def _render_document(
 h1,h2,a {{ overflow-wrap:anywhere; }}
 body, table, td, p, h1, h2, a {{ -webkit-text-size-adjust:100%; }}
 @media only screen and (max-width: 620px) {{
-  .canvas-pad {{ padding:12px 8px !important; }}
-  .sheet {{ padding:28px 22px 28px !important; }}
-  .heading {{ font-size:24px !important; line-height:28px !important; }}
-  .story {{ font-size:16px !important; line-height:22px !important; }}
+  .canvas-pad {{ padding:0 0 28px !important; }}
+  .sheet {{ padding:24px 22px 30px !important; border-radius:0 !important; }}
+  .footer {{ padding:24px 22px 0 !important; }}
+  .lead {{ font-size:26px !important; line-height:32px !important; }}
+  .story {{ font-size:17px !important; line-height:23px !important; }}
+  .box {{ padding:20px !important; }}
 }}
 </style>
 <title>tech digest</title>
@@ -455,34 +467,29 @@ body, table, td, p, h1, h2, a {{ -webkit-text-size-adjust:100%; }}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" \
 bgcolor="{CANVAS}" style="background-color:{CANVAS};">
 <tr><td align="center" class="canvas-pad" bgcolor="{CANVAS}" \
-style="padding:32px 16px;background-color:{CANVAS};">
+style="padding:32px 16px 40px;background-color:{CANVAS};">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" \
-bgcolor="{PAPER}" style="width:100%;max-width:600px;background-color:{PAPER};border-radius:14px;">
+style="width:100%;max-width:600px;">
 <tr><td class="sheet" bgcolor="{PAPER}" \
-style="border-top:8px solid {ACCENT};padding:36px 42px 32px;\
-background-color:{PAPER};border-radius:14px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-<tr><td style="padding-bottom:24px;">
-<a href="https://digest.joaoac.com/" style="text-decoration:none;color:{INK};">
-<img src="https://digest.joaoac.com/digest.png" width="36" height="36" \
-alt="" style="vertical-align:middle;border:0;border-radius:6px;">
-<span style="{_sans(900)}font-size:25px;letter-spacing:-1px;\
-vertical-align:middle;">tech digest</span></a>
+style="padding:32px 40px 40px;background-color:{PAPER};border-radius:14px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" \
+style="border-bottom:2px solid {INK};">
+<tr><td style="padding-bottom:20px;white-space:nowrap;">
+<a href="{_esc(site_url())}/" style="text-decoration:none;color:{INK};">
+<img src="https://digest.joaoac.com/digest.png" width="44" height="44" \
+alt="" style="vertical-align:middle;border:0;border-radius:9px;">
+<span style="{_sans(800)}font-size:25px;line-height:44px;letter-spacing:-0.04em;\
+padding-left:6px;vertical-align:middle;">tech digest</span></a>
 </td>
-<td align="right" style="padding-bottom:24px;">
-<span style="background-color:{ACCENT};color:{INK};padding:5px 8px;{_sans(700)}\
-font-size:13px;white-space:nowrap;">{_esc(stamp)}</span>
-</td></tr>
-<tr><td colspan="2" style="border-top:3px solid {INK};padding-top:22px;">
-<h1 class="heading" style="margin:0;{_sans(900)}font-size:38px;\
-line-height:41px;letter-spacing:-0.045em;color:{INK};">{_esc(heading)}</h1>
-<p style="margin:8px 0 0;{_sans()}font-size:14px;\
-line-height:20px;color:{MUTED};">{_esc(subtitle)}</p>
-</td></tr>
+<td align="right" style="padding-bottom:20px;{_sans()}font-size:14px;line-height:20px;\
+color:{MUTED};">{_esc(date_label)}</td></tr>
 </table>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
 {rows}
 </table>
+</td></tr>
+<tr><td class="footer" style="padding:24px 40px 0;">
+{footer}
 </td></tr>
 </table>
 </td></tr>
@@ -490,17 +497,6 @@ line-height:20px;color:{MUTED};">{_esc(subtitle)}</p>
 </body>
 </html>
 """
-
-
-def _edition_label(count: int, lookback_hours: int) -> str:
-    noun = "artigo" if count == 1 else "artigos"
-    period = "da última hora" if lookback_hours == 1 else f"das últimas {lookback_hours} horas"
-    return f"{count} {noun} {period}"
-
-
-def _edition_line(value: datetime, count: int, lookback_hours: int) -> str:
-    weekday, long_date = _format_edition_date(value)
-    return f"{weekday}, {long_date} · {_edition_label(count, lookback_hours)}".lower()
 
 
 def render_html_digest(
@@ -512,28 +508,26 @@ def render_html_digest(
 ) -> str:
     sent_at = sent_at or datetime.now().astimezone()
     articles = digest.get("articles") or []
-    edition_line = _edition_line(sent_at, len(articles), digest.get("lookback_hours", 24))
-
     note = digest.get("note")
 
     if articles:
-        rows = (
-            _render_stories(articles, show_score, show_topics)
-            + "\n"
-            + _render_share(digest_share_links(sent_at))
-        )
-        # The note only ever rides along with a curated edition.
+        lead, *others = articles
+        rows = [_render_lead(lead, show_score, show_topics, labeled=bool(others))]
+        if others:
+            rows.append(_row(_text(MORE_LABEL, 15, 22, INK, weight=700), top=36))
+            rows.append(_render_stories(others, show_score, show_topics, first=2, top=10))
+        # The news comes first. The note only ever rides along with a curated edition.
         if note:
-            rows = _render_note(note) + "\n" + rows
+            rows.append(_render_note(note))
+        rows.append(_render_share(digest_share_links(sent_at)))
     else:
-        rows = _render_paragraph("nenhum artigo atingiu a pontuação mínima.")
+        rows = [_render_paragraph("nenhuma notícia nesta edição.", top=28)]
 
     return _render_document(
-        preheader=digest_preheader(articles) or f"{edition_line}.",
-        stamp=_edition_stamp(sent_at),
-        heading="edição de hoje",
-        subtitle=edition_line,
-        rows=f"{rows}\n{_render_footer(unsubscribe_url)}",
+        preheader=digest_preheader(articles) or _format_calendar_date(sent_at, with_weekday=True),
+        date_label=_edition_stamp(sent_at),
+        rows="\n".join(rows),
+        footer=_render_footer(unsubscribe_url),
     )
 
 
@@ -556,36 +550,33 @@ def render_html_welcome(
 ) -> str:
     sent_at = sent_at or datetime.now().astimezone()
     articles = (edition or {}).get("articles") or []
-    delivered_at = (edition or {}).get("delivered_at")
-    intro = _render_paragraph(WELCOME_LINES[1])
+    rows = [
+        _row(
+            f'<h1 class="lead" style="margin:0;{_sans(800)}font-size:30px;line-height:36px;'
+            f'letter-spacing:-0.02em;color:{INK};">boas-vindas ao tech digest</h1>',
+            top=28,
+        ),
+        _render_paragraph(" ".join(WELCOME_LINES), top=12),
+    ]
 
     if articles:
-        published = (delivered_at or sent_at).astimezone()
-        edition_line = _edition_line(
-            published,
-            len(articles),
-            (edition or {}).get("lookback_hours", 24),
-        )
-        rows = (
-            intro
-            + "\n"
-            + _render_paragraph(WELCOME_LATEST, top="16px")
-            + "\n"
-            + _render_paragraph(f"última edição · {edition_line}", top="20px", color=MUTED)
-            + "\n"
-            + _render_stories(articles, show_score, show_topics, top="16px")
-        )
+        published = ((edition or {}).get("delivered_at") or sent_at).astimezone()
+        rows += [
+            _render_paragraph(WELCOME_LATEST, top=12),
+            _row(_tag("última edição"), top=32),
+            _row(_text(_format_calendar_date(published, with_weekday=True), 14, 20, MUTED), top=6),
+            _render_stories(articles, show_score, show_topics, first=1, top=14),
+        ]
         preheader = f"{WELCOME_LINES[0]} {WELCOME_LATEST}"
     else:
-        rows = intro + "\n" + _render_paragraph(WELCOME_FIRST, top="16px")
+        rows.append(_render_paragraph(WELCOME_FIRST, top=12))
         preheader = f"{WELCOME_LINES[0]} {WELCOME_FIRST}"
 
     return _render_document(
         preheader=preheader,
-        stamp="olá!",
-        heading="boas-vindas ao tech digest",
-        subtitle=WELCOME_LINES[0],
-        rows=f"{rows}\n{_render_footer(unsubscribe_url)}",
+        date_label="",
+        rows="\n".join(rows),
+        footer=_render_footer(unsubscribe_url),
     )
 
 

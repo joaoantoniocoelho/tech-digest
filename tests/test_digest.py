@@ -305,7 +305,7 @@ class HtmlPreviewTestCase(unittest.TestCase):
             html,
         )
         self.assertNotIn("Read article", html)
-        self.assertIn("edição de hoje", html)
+        self.assertIn("destaque do dia", html)
 
 
 if __name__ == "__main__":

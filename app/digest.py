@@ -179,33 +179,21 @@ def render_text_digest(
 
     lines = [
         "Tech Digest",
-        f"seleção das últimas {lookback_hours} horas",
+        f"o que aconteceu nas últimas {lookback_hours} horas",
         "",
     ]
 
     if not articles:
-        lines.append("nenhum artigo nesta edição.")
+        lines.append("nenhuma notícia nesta edição.")
         if unsubscribe_url:
             lines.append("")
             lines.append(f"Cancelar inscrição: {unsubscribe_url}")
 
         return "\n".join(lines)
 
-    lines.append(
-        "1 artigo selecionado" if len(articles) == 1 else f"{len(articles)} artigos selecionados"
-    )
+    lines.append("1 link" if len(articles) == 1 else f"{len(articles)} links")
 
     lines.append("")
-
-    note = digest.get("note")
-
-    if note:
-        lines.extend([NOTE_LABEL, note["title"], ""])
-        for paragraph in note_paragraphs(note["intro"]):
-            lines.extend([paragraph, ""])
-        if note.get("url"):
-            lines.extend([f"{NOTE_CTA}: {note['url']}", ""])
-        lines.extend(["=" * 60, ""])
 
     for index, article in enumerate(
         articles,
@@ -241,6 +229,15 @@ def render_text_digest(
             lines.append("")
             lines.append("-" * 60)
             lines.append("")
+
+    note = digest.get("note")
+
+    # The news comes first, like in the HTML email.
+    if note:
+        lines.extend(["", "=" * 60, "", NOTE_LABEL, note["title"], ""])
+        lines.append("\n\n".join(note_paragraphs(note["intro"])))
+        if note.get("url"):
+            lines.extend(["", f"{NOTE_CTA}: {note['url']}"])
 
     if sent_at:
         links = digest_share_links(sent_at)
