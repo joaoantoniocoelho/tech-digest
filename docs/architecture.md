@@ -306,7 +306,7 @@ Implemented in `app/translation.py`, off unless `DIGEST_TRANSLATE=1`. The editor
 
 ### Authorial notes
 
-Implemented in `app/notes.py` (validation and the editorial CLI) with storage in the `author_notes` table (`app/db.py`). A note is a title, a link to the English blog post and a hand-written intro, with a status of `draft`, `approved` or `sent`. The workflow is in [editorial.md](editorial.md).
+Implemented in `app/notes.py` (validation and the editorial CLI) with storage in the `author_notes` table (`app/db.py`). A note is a title, a hand-written intro and an optional link to the blog post, with a status of `draft`, `approved` or `sent`. The workflow is in [editorial.md](editorial.md).
 
 At send time the oldest approved note is attached to the digest, as a section after the curated list in both the HTML and the text email, unless that edition date already carried a note. It is marked `sent` with its `edition_date` right after the first successful send, together with the articles, so it is at-most-once: later runs never include it again. With no approved note the email is exactly what it was before notes existed. A note never causes a send by itself: no curated articles means no email, and the note waits.
 

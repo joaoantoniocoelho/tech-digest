@@ -34,17 +34,17 @@ It does not classify articles and does not call TypeSafe.
 
 Running the collector multiple times should not duplicate existing URLs.
 
-## Run Daily Classification
+## Choose and Label the Edition
 
 ```bash
 python -m app.process_daily
 ```
 
-This classifies every eligible unprocessed article in the configured processing window.
+This plans the edition of the day (stories, shortlist, AI editor) and then labels the finalists with Jev, one at a time. Nothing else is sent to the classifier. The path is in [curation.md](curation.md).
 
-There is no 20-article batch limit. All eligible articles are processed sequentially.
+Without `CF_ACCOUNT_ID` and `CF_WORKERS_AI_TOKEN` the editor is skipped and the heaviest stories are chosen.
 
-The window is based on `published_at`, with `discovered_at` as a fallback.
+The window for what counts as today's news is based on `published_at`, with `discovered_at` as a fallback.
 
 Default window:
 
@@ -52,11 +52,11 @@ Default window:
 processing_lookback_hours: 28
 ```
 
-28 hours is a 24-hour newspaper window plus the 4-hour collection cadence. That way an article published after the last collection before processing is still classified the next morning, instead of being dropped as too old.
+28 hours is a 24-hour newspaper window plus the 4-hour collection cadence. That way an article published after the last collection before processing still gets its chance the next morning, instead of being dropped as too old.
 
-A source with its own `lookback_hours` in `config/sources.yaml` is classified over that window plus the same margin (72 + 4 = 76 hours).
+A source with its own `lookback_hours` in `config/sources.yaml` is considered over that window plus the same margin (72 + 4 = 76 hours).
 
-Historical feed entries outside that window are left unprocessed. They remain in SQLite, but they are not sent to the classifier.
+Historical feed entries outside that window are left unprocessed. They remain in SQLite, but they are not considered for the edition.
 
 ## Preview the Digest
 

@@ -8,7 +8,9 @@ The goal is not to summarize the internet.
 
 The goal is that the reader thinks: good thing I subscribe, or I might have missed this.
 
-Public site: [digest.joaoac.com](https://digest.joaoac.com)
+Public site: [digest.joaoac.com](https://digest.joaoac.com). On X: [@techdigestbr](https://x.com/techdigestbr).
+
+The reader is a Brazilian who works with software. The email is free, in Brazilian Portuguese, and goes out at 7:00 AM, Brasília time.
 
 ## Goals
 
@@ -24,15 +26,11 @@ Tech Digest is designed to:
 
 The final digest is intentionally lightweight.
 
-Each recommended article contains roughly:
+Each link shows its headline in Brazilian Portuguese, the source, the date and up to three subjects:
 
 ```text
-Article title
-
-Why: AI agents · Developer tools · AI research
-
-Source
-Link
+Migrando nossos bindings do Node para Workers
+Cloudflare Blog · 21 dez · ferramentas para devs
 ```
 
 The original article remains the destination.
@@ -263,12 +261,12 @@ revalidation is logged and retried three times without repeating email delivery.
 
 The final email contains:
 
-- the article title;
-- source and publication date;
-- compact `Why` labels;
-- a direct link to the original article;
-- a "Share this digest" block with links to the public edition, X and LinkedIn,
-  tagged `ref=share`, `ref=x` and `ref=linkedin`.
+- the first story as "destaque do dia", whose headline is also the subject line;
+- the other links, each with source, publication date and subjects;
+- the author's note, when there is one;
+- a "compartilhe esta edição" block with links to the public edition, X and LinkedIn,
+  tagged `ref=share`, `ref=x` and `ref=linkedin`;
+- a footer with the site, past editions, the digest's X profile and the unsubscribe link.
 
 ## Configuration
 
@@ -322,23 +320,20 @@ Never commit real secrets.
 ```text
 tech-digest/
 ├── app/
-│   ├── __init__.py
-│   ├── main.py
-│   ├── rss.py
-│   ├── signals.py
-│   ├── desk.py
-│   ├── editor.py
-│   ├── newsroom.py
-│   ├── process_daily.py
-│   ├── db.py
-│   ├── content.py
-│   ├── classifier.py
-│   ├── debug_classification.py
-│   ├── processor.py
-│   ├── scoring.py
-│   ├── digest.py
-│   ├── send_digest.py
-│   └── email.py
+│   ├── server.py, scheduler.py, pipeline.py       the running service: API and daily jobs
+│   ├── main.py, rss.py, signals.py                collection
+│   ├── desk.py, newsroom.py, editor.py            stories, shortlist and the AI editor
+│   ├── content.py, filters.py, links.py           pages, title rules and addresses
+│   ├── process_daily.py, processor.py             the daily choice and its labels
+│   ├── classifier.py, scoring.py                  TypeSafe Jev and the score
+│   ├── translation.py, workers_ai.py              headline translation
+│   ├── digest.py, email.py, share.py              the edition, its email and share links
+│   ├── send_digest.py, publication.py             delivery and the site refresh
+│   ├── subscribers.py, welcome.py, webhooks.py    signup, welcome email, bounces
+│   ├── notes.py                                   authorial notes
+│   ├── notify.py, telegram.py, log.py             operator alerts and logs
+│   ├── backup.py, debug_classification.py         tools
+│   └── db.py                                      SQLite schema and queries
 │
 ├── config/
 │   ├── editor.md
@@ -347,14 +342,10 @@ tech-digest/
 │   └── digest.yaml
 │
 ├── data/
+├── docs/                 see Documentation below
+├── scripts/              check, deploy, prod
 ├── tests/
-├── logs/
-├── docs/
-│   ├── architecture.md
-│   ├── curation.md
-│   ├── relevance-scoring.md
-│   ├── operations.md
-│   └── roadmap.md
+├── typings/
 │
 ├── Dockerfile
 ├── compose.yaml
@@ -507,7 +498,13 @@ The test suite covers the main pipeline behavior, including:
 
 ## Documentation
 
-More details:
+About the product, in Portuguese (read these before writing any text or making any piece):
+
+- [Marca, público e voz](docs/brand.md): what it is, goal, audience, language, voice, visual identity
+- [Como produzir conteúdo](docs/content.md): where facts come from, recipes per channel, links, checklist
+- [Editorial guide](config/editor.md): what gets into an edition
+
+About the system:
 
 - [Architecture](docs/architecture.md)
 - [Curation](docs/curation.md)

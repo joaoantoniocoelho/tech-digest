@@ -1,10 +1,12 @@
 # Authorial notes
 
-The daily digest is curation. Occasionally an edition can open with
-"uma nota do joão": a short intro, written by hand, that links to a new post on
-the blog. The digest is in Brazilian Portuguese; the note keeps the wording
-and the language the author gave it, and nothing translates it. The link
-always points to the English post (`https://www.joaoac.com/blog/<slug>`).
+The daily digest is curation. Occasionally an edition carries
+"uma nota do joão" after the news: a short text, written by hand, that usually
+links to a new post on the blog. The digest is in Brazilian Portuguese; the note keeps the wording
+and the language the author gave it, and nothing translates it.
+Blog posts exist in both languages: `https://www.joaoac.com/blog/<slug>` opens
+the Portuguese one and `https://www.joaoac.com/en/blog/<slug>` the English one.
+A note can only link to the first form (see [Rules](#rules)).
 
 Nothing is automatic. A post only reaches subscribers after a note for it is
 saved and approved. The intro is the author's own text: whoever runs the
