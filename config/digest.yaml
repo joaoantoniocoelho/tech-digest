@@ -12,12 +12,15 @@ show_score: false
 show_topics: false
 
 # Limits per edition, applied to the editor's ranked picks (config/editor.md).
-# They only skip to the next pick; when nothing else is left, a skipped pick
-# comes back, except past `hacker_news_hard_limit`.
+# They only skip to the next good pick; when no good one is left, a skipped pick
+# comes back, except past the hard limits. Weak picks are the last resort.
 edition:
   # AI makes more news than everything else together. A story the editor
   # marks as unmissable may go one over.
   max_ai: 2
+  ai_hard_limit: 3
+  # Breaches and flaws come every day; two are enough.
+  max_security: 2
   # Articles and analysis; the rest of the edition is news.
   max_reads: 2
   max_per_source: 2
@@ -25,6 +28,9 @@ edition:
   max_hacker_news_only: 2
   max_lobsters_only: 1
   hacker_news_hard_limit: 3
+  # Editor's grade (0 to 10) plus up to 5 points for the size of the story;
+  # below this one is weak.
+  minimum_score: 7.5
 
 # A candidate that repeats a story delivered in the last N days is
 # skipped, the same way as a repeat inside one edition.

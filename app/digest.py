@@ -32,6 +32,7 @@ from app.share import edition_date
 CONFIG_PATH = Path("config/digest.yaml")
 # The editor's kind for articles and analysis (app/editor.py).
 READ_KIND = "leitura"
+SECURITY_KIND = "seguranca"
 
 
 def load_digest_config() -> dict:
@@ -66,6 +67,7 @@ def select_edition(
     """The edition out of the editor's ranked finalists, limits applied."""
     articles: list[dict] = []
     skipped: list[dict] = []
+    weak: list[dict] = []
 
     def count(flag: Callable[[dict], bool]) -> int:
         return sum(bool(flag(article)) for article in articles)
@@ -87,30 +89,48 @@ def select_edition(
                 >= limits["max_hacker_news_only"]
             )
             or (
+                desk.get("kind") == SECURITY_KIND
+                and count(lambda a: a["desk"].get("kind") == SECURITY_KIND)
+                >= limits["max_security"]
+            )
+            or (
                 bool(desk.get("lobsters_only"))
                 and count(lambda a: a["desk"].get("lobsters_only")) >= limits["max_lobsters_only"]
             )
         )
 
+    def is_weak(article: dict) -> bool:
+        score = article["desk"].get("score")
+        return score is not None and score < limits["minimum_score"]
+
     for finalist in finalists:
         if len(articles) >= maximum_articles:
             break
 
-        if is_over_limit(finalist):
+        # A weak story only gets in after the good ones a limit skipped.
+        if is_weak(finalist):
+            weak.append(finalist)
+        elif is_over_limit(finalist):
             skipped.append(finalist)
         elif not is_repeat(finalist, articles):
             articles.append(finalist)
 
-    for finalist in skipped:
+    def is_past_hard_limit(article: dict) -> bool:
+        desk = article["desk"]
+
+        return (
+            bool(desk.get("hacker_news_only"))
+            and count(lambda a: a["desk"].get("hacker_news_only"))
+            >= limits["hacker_news_hard_limit"]
+        ) or (
+            bool(desk.get("ai")) and count(lambda a: a["desk"].get("ai")) >= limits["ai_hard_limit"]
+        )
+
+    for finalist in [*skipped, *weak]:
         if len(articles) >= maximum_articles:
             break
 
-        from_hacker_news = count(lambda a: a["desk"].get("hacker_news_only"))
-
-        if (
-            finalist["desk"].get("hacker_news_only")
-            and from_hacker_news >= limits["hacker_news_hard_limit"]
-        ):
+        if is_past_hard_limit(finalist):
             continue
 
         if not is_repeat(finalist, articles):

@@ -74,9 +74,24 @@ class EditorTestCase(unittest.TestCase):
             told = rank([story], {"Google": 1.0, "Go Blog": 1.0}, [], NOW)
             alone = rank([_story(official)], {"Google": 1.0}, [], NOW)
 
+        telling = _choice(1, link="b")
+        story = _story(
+            official,
+            _link("Google unveils its fastest Gemini", "https://closed.com/1", source="Go Blog"),
+            _link("Google launches a faster Gemini Helium", "https://c.com/1", source="Go Blog"),
+        )
+
+        with patch("app.editor.ask_json", return_value={"escolhas": [telling]}):
+            closed = rank([story], {"Google": 1.0, "Go Blog": 1.0}, [], NOW)
+
         self.assertEqual(told[0]["links"][0]["url"], "https://c.com/1")
         self.assertIn(official["url"], [link["url"] for link in told[0]["links"]])
         self.assertEqual(alone[0]["links"][0]["url"], official["url"])
+        # When the chosen page does not open, the bare name is still the last resort.
+        self.assertEqual(
+            [link["url"] for link in closed[0]["links"]],
+            ["https://closed.com/1", "https://c.com/1", official["url"]],
+        )
 
     def test_a_story_is_picked_once(self):
         picks = self._rank(_choice(1, mesma_de=[3]), _choice(3), _choice(1), _choice(2))
@@ -149,6 +164,19 @@ class ClosingTestCase(unittest.TestCase):
         )
 
         self.assertEqual(closed, [("three", 9), ("one", 6), ("two", None)])
+
+    def test_the_size_of_a_story_weighs_next_to_the_grade(self):
+        finalists = [
+            {**self.FINALISTS[n], "desk": {"weight": weight}}
+            for n, weight in enumerate((5.0, 15.0, 5.0))
+        ]
+        grades = [{"numero": 1, "nota": 8}, {"numero": 2, "nota": 7}, {"numero": 3, "nota": "x"}]
+
+        with patch("app.editor.ask_json", return_value={"notas": grades, "ordem": [1, 2, 3]}):
+            closed = close(finalists)
+
+        self.assertEqual([f["title"] for f in closed], ["two", "one", "three"])
+        self.assertEqual([f["desk"]["score"] for f in closed], [11.5, 9.5, 6.5])
 
     def test_reads_only_the_opening_of_each_page(self):
         self._close(ordem=[1])
