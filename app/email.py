@@ -435,9 +435,9 @@ SUBSCRIBED_REASON = "você recebe este e-mail porque se inscreveu no tech digest
 def _render_footer(unsubscribe_url: str | None, reason: str = SUBSCRIBED_REASON) -> str:
     site = site_url()
     links = [
+        ("site", site),
         ("edições anteriores", f"{site}/digest"),
         ("x", "https://x.com/techdigestbr"),
-        ("joaoac.com", "https://joaoac.com"),
     ]
     if unsubscribe_url:
         links.append(("cancelar inscrição", unsubscribe_url))
